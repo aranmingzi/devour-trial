@@ -19,7 +19,7 @@ npm run dist:win     # 打包 Windows 中文安装程序 release/吞噬试炼-Se
 npm run icon         # 重新生成多尺寸应用图标 build/icon.png & build/icon.ico
 ```
 
-- **Windows 桌面安装包（推荐，离线即玩）**：前往 [GitHub Releases](https://github.com/aranmingzi/devour-trial/releases) 下载 `吞噬试炼-Setup-1.0.0.exe`（或本地运行 `npm run dist:win` 打包），双击按中文安装向导安装（支持自定义目录、自动创建桌面与开始菜单快捷方式、自带完整卸载程序，无需浏览器或 Node 环境）；窗口内按 `F11` 或 `Alt+Enter` 切换全屏。
+- **Windows 桌面安装包（推荐，离线即玩）**：前往 [GitHub Releases](https://github.com/aranmingzi/devour-trial/releases) 下载 `DevourTrial-Setup-1.0.0-win-x64.exe`（或本地运行 `npm run dist:win` 打包），双击按中文安装向导安装（支持自定义目录、自动创建桌面与开始菜单快捷方式、自带完整卸载程序，无需浏览器或 Node 环境）；窗口内按 `F11` 或 `Alt+Enter` 切换全屏。
 - **网页开发模式**：Windows 也可直接双击根目录 [启动游戏.bat](启动游戏.bat)。
 
 技术栈：Vite 5 + TypeScript + Phaser 3（双摄像机世界/HUD 分离）+ HTML/CSS DOM Overlay，全部美术与音效**程序化预烘焙生成**（零外部素材、每帧 0 次 `Graphics.clear()`、全对象池）。

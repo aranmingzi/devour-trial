@@ -1,0 +1,604 @@
+/* 肉鸽三选一、跨关休整与构筑条 DOM 浮层样式（深海毛玻璃风格） */
+
+.ov-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 30;
+  background: radial-gradient(circle at 50% 35%, rgba(6, 36, 52, 0.72), rgba(2, 12, 20, 0.88));
+  backdrop-filter: blur(6px);
+  -webkit-backdrop-filter: blur(6px);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 20px;
+  pointer-events: auto;
+  animation: ov-fade 0.18s ease-out;
+}
+
+@keyframes ov-fade {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+@keyframes ov-rise {
+  from { opacity: 0; transform: translateY(14px) scale(0.97); }
+  to { opacity: 1; transform: translateY(0) scale(1); }
+}
+
+.ov-panel {
+  width: min(980px, 95vw);
+  max-height: 92vh;
+  overflow-y: auto;
+  color-scheme: dark;
+  scrollbar-width: thin;
+  scrollbar-color: rgba(143, 228, 255, 0.28) transparent;
+  background: linear-gradient(180deg, rgba(8, 34, 48, 0.94), rgba(4, 18, 28, 0.97));
+  border: 1.5px solid rgba(143, 228, 255, 0.28);
+  border-radius: 22px;
+  box-shadow: 0 28px 80px rgba(0, 0, 0, 0.65), inset 0 1px 0 rgba(255, 255, 255, 0.08);
+  padding: 24px 28px 22px;
+  color: #eaf9ff;
+  animation: ov-rise 0.22s cubic-bezier(0.2, 0.9, 0.25, 1);
+}
+
+.ov-panel::-webkit-scrollbar {
+  width: 6px;
+}
+
+.ov-panel::-webkit-scrollbar-track {
+  background: transparent;
+  margin: 14px 0;
+}
+
+.ov-panel::-webkit-scrollbar-thumb {
+  background: rgba(143, 228, 255, 0.28);
+  border-radius: 999px;
+}
+
+.ov-header {
+  text-align: center;
+  margin-bottom: 18px;
+}
+
+.ov-kicker {
+  display: inline-block;
+  padding: 4px 14px;
+  border-radius: 999px;
+  background: rgba(56, 232, 255, 0.14);
+  border: 1px solid rgba(56, 232, 255, 0.35);
+  color: #7ef2ff;
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  margin-bottom: 8px;
+}
+
+.ov-kicker.stage {
+  background: rgba(255, 216, 77, 0.16);
+  border-color: rgba(255, 216, 77, 0.45);
+  color: #ffe27a;
+}
+
+.ov-title {
+  margin: 0;
+  font-size: clamp(22px, 2.8vw, 32px);
+  font-weight: 800;
+  color: #f3fcff;
+  text-shadow: 0 4px 16px rgba(0, 0, 0, 0.45);
+}
+
+.ov-sub {
+  margin: 6px 0 0;
+  font-size: 13px;
+  color: rgba(191, 233, 245, 0.82);
+}
+
+.ov-cards {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 16px;
+  margin: 18px 0 14px;
+}
+
+@media (max-width: 740px) {
+  .ov-cards {
+    grid-template-columns: 1fr;
+  }
+}
+
+.ov-card {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  text-align: left;
+  background: linear-gradient(165deg, rgba(13, 47, 66, 0.92), rgba(6, 24, 36, 0.96));
+  border: 1.5px solid rgba(159, 232, 255, 0.22);
+  border-top: 4px solid var(--accent, #38e8ff);
+  border-radius: 16px;
+  padding: 16px 16px 14px;
+  cursor: pointer;
+  color: inherit;
+  font: inherit;
+  transition: transform 0.15s ease, border-color 0.15s ease, box-shadow 0.15s ease, background 0.15s ease;
+}
+
+.ov-card:hover,
+.ov-card:focus-visible {
+  transform: translateY(-5px);
+  border-color: var(--accent, #38e8ff);
+  box-shadow: 0 14px 34px rgba(0, 0, 0, 0.45), 0 0 22px color-mix(in srgb, var(--accent, #38e8ff) 32%, transparent);
+  background: linear-gradient(165deg, rgba(18, 62, 86, 0.96), rgba(8, 30, 46, 0.98));
+  outline: none;
+}
+
+.ov-card.selected {
+  transform: translateY(-5px);
+  border-color: #9dffb0;
+  background: linear-gradient(165deg, rgba(20, 74, 92, 0.98), rgba(8, 36, 48, 0.99));
+  box-shadow: 0 0 0 2.5px rgba(157, 255, 176, 0.68), 0 16px 34px rgba(0, 0, 0, 0.52), inset 0 0 22px rgba(157, 255, 176, 0.14);
+}
+
+.ov-card.selected .ov-key {
+  color: #9dffb0;
+  font-weight: 700;
+}
+
+.ov-card.unselected {
+  opacity: 0.72;
+}
+
+.ov-card.unselected:hover {
+  opacity: 0.96;
+}
+
+.ov-card.dimmed {
+  opacity: 0.45;
+  pointer-events: none;
+}
+
+.ov-card-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 12px;
+}
+
+.ov-tag {
+  font-size: 11px;
+  font-weight: 700;
+  padding: 3px 9px;
+  border-radius: 999px;
+  color: var(--accent, #38e8ff);
+  background: rgba(255, 255, 255, 0.06);
+  border: 1px solid color-mix(in srgb, var(--accent, #38e8ff) 40%, transparent);
+}
+
+.ov-lv {
+  font-size: 11px;
+  font-weight: 700;
+  padding: 2px 8px;
+  border-radius: 6px;
+  background: rgba(255, 224, 122, 0.16);
+  color: #ffe27a;
+}
+
+.ov-card-mid {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-bottom: 10px;
+}
+
+.ov-icon {
+  width: 44px;
+  height: 44px;
+  flex-shrink: 0;
+  border-radius: 12px;
+  display: grid;
+  place-items: center;
+  font-size: 24px;
+  font-weight: 800;
+  color: var(--accent, #38e8ff);
+  background: rgba(2, 16, 24, 0.72);
+  border: 1.5px solid color-mix(in srgb, var(--accent, #38e8ff) 45%, transparent);
+  box-shadow: inset 0 0 14px color-mix(in srgb, var(--accent, #38e8ff) 18%, transparent);
+}
+
+.ov-name {
+  font-size: 18px;
+  font-weight: 800;
+  color: #ffffff;
+  line-height: 1.25;
+}
+
+.ov-desc {
+  margin: 0;
+  flex: 1;
+  font-size: 13.5px;
+  line-height: 1.55;
+  color: rgba(224, 246, 255, 0.9);
+}
+
+.ov-key {
+  margin-top: 12px;
+  padding-top: 10px;
+  border-top: 1px solid rgba(143, 228, 255, 0.12);
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  font-size: 12px;
+  color: rgba(159, 232, 255, 0.72);
+}
+
+.ov-kbd {
+  display: inline-block;
+  padding: 1px 7px;
+  border-radius: 5px;
+  background: rgba(255, 255, 255, 0.1);
+  border: 1px solid rgba(255, 255, 255, 0.22);
+  color: #ffffff;
+  font-weight: 700;
+  font-size: 11px;
+}
+
+/* 跨关休整面板 */
+.ov-stats {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 10px;
+  margin-bottom: 14px;
+}
+
+.ov-stat {
+  background: rgba(4, 20, 30, 0.72);
+  border: 1px solid rgba(143, 228, 255, 0.16);
+  border-radius: 12px;
+  padding: 10px 12px;
+  text-align: center;
+}
+
+.ov-stat-k {
+  font-size: 11px;
+  color: rgba(143, 228, 255, 0.76);
+}
+
+.ov-stat-v {
+  margin-top: 3px;
+  font-size: 20px;
+  font-weight: 800;
+  color: #ffffff;
+}
+
+.ov-preview {
+  background: rgba(6, 26, 38, 0.74);
+  border: 1px solid rgba(255, 190, 110, 0.26);
+  border-radius: 14px;
+  padding: 12px 16px;
+  margin-top: 10px;
+}
+
+.ov-preview-title {
+  font-size: 14px;
+  font-weight: 800;
+  color: #ffd188;
+  margin-bottom: 6px;
+}
+
+.ov-preview ul {
+  margin: 0;
+  padding-left: 18px;
+  font-size: 13px;
+  line-height: 1.55;
+  color: rgba(226, 246, 255, 0.9);
+}
+
+.ov-actions {
+  display: flex;
+  justify-content: center;
+  gap: 14px;
+  margin-top: 18px;
+}
+
+.ov-btn {
+  padding: 12px 28px;
+  border-radius: 12px;
+  border: 2px solid rgba(157, 255, 176, 0.75);
+  background: linear-gradient(180deg, #1ea87b, #14785b);
+  color: #f4fff9;
+  font: inherit;
+  font-size: 16px;
+  font-weight: 800;
+  cursor: pointer;
+  transition: transform 0.14s ease, filter 0.14s ease, opacity 0.14s ease;
+}
+
+.ov-btn:hover:not(:disabled) {
+  transform: translateY(-2px);
+  filter: brightness(1.1);
+}
+
+.ov-btn:disabled {
+  opacity: 0.68;
+  filter: saturate(0.35);
+  color: #dcf7ea;
+  cursor: not-allowed;
+}
+
+.ov-btn.secondary {
+  border-color: rgba(143, 228, 255, 0.4);
+  background: rgba(14, 48, 66, 0.85);
+  color: #cfeeff;
+}
+
+.ov-btn.secondary:disabled {
+  opacity: 0.42;
+  filter: grayscale(0.5);
+}
+
+/* 已有构筑徽章条（弹窗底部） */
+.ov-owned {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin-top: 12px;
+  padding-top: 10px;
+  border-top: 1px solid rgba(143, 228, 255, 0.12);
+  font-size: 12px;
+  color: rgba(159, 232, 255, 0.72);
+}
+
+.ov-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 9px;
+  border-radius: 999px;
+  background: rgba(6, 28, 40, 0.88);
+  border: 1px solid color-mix(in srgb, var(--accent, #38e8ff) 42%, transparent);
+  color: #eaf9ff;
+  font-size: 11.5px;
+  font-weight: 700;
+}
+
+.ov-pill-ico {
+  color: var(--accent, #38e8ff);
+}
+
+/* 局内常驻轻量化构筑浮条（紧贴画布顶部居中或无干扰区域） */
+.ov-hud-tray {
+  position: fixed;
+  display: flex;
+  flex-wrap: nowrap;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  pointer-events: none;
+  z-index: 15;
+  overflow: hidden;
+}
+
+.ov-hud-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: rgba(4, 20, 30, 0.78);
+  border: 1px solid color-mix(in srgb, var(--accent, #38e8ff) 45%, transparent);
+  color: #e6f9ff;
+  font-size: 11px;
+  font-weight: 700;
+  white-space: nowrap;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.3);
+}
+
+.ov-hud-pill .ico {
+  color: var(--accent, #38e8ff);
+}
+
+/* 跨关休整紧凑排布：确保 1280×720 下整屏无滚动条且底部按钮留足呼吸空间 */
+.ov-backdrop[data-modal="stage-rest"] {
+  padding: 12px 20px;
+}
+
+.ov-backdrop[data-modal="stage-rest"] .ov-panel {
+  max-height: 95vh;
+  padding: 14px 24px 16px;
+}
+
+.ov-backdrop[data-modal="stage-rest"] .ov-header {
+  margin-bottom: 10px;
+}
+
+.ov-backdrop[data-modal="stage-rest"] .ov-kicker {
+  padding: 3px 12px;
+  margin-bottom: 5px;
+}
+
+.ov-backdrop[data-modal="stage-rest"] .ov-title {
+  font-size: clamp(20px, 2.2vw, 26px);
+}
+
+.ov-backdrop[data-modal="stage-rest"] .ov-sub {
+  margin-top: 3px;
+  font-size: 12.5px;
+}
+
+.ov-backdrop[data-modal="stage-rest"] .ov-stats {
+  margin-bottom: 10px;
+}
+
+.ov-backdrop[data-modal="stage-rest"] .ov-stat {
+  padding: 6px 10px;
+}
+
+.ov-backdrop[data-modal="stage-rest"] .ov-stat-v {
+  margin-top: 1px;
+  font-size: 18px;
+}
+
+.ov-backdrop[data-modal="stage-rest"] .ov-cards {
+  margin: 10px 0;
+  gap: 14px;
+}
+
+.ov-backdrop[data-modal="stage-rest"] .ov-card {
+  padding: 12px 14px 10px;
+}
+
+.ov-backdrop[data-modal="stage-rest"] .ov-card-top {
+  margin-bottom: 8px;
+}
+
+.ov-backdrop[data-modal="stage-rest"] .ov-card-mid {
+  margin-bottom: 7px;
+}
+
+.ov-backdrop[data-modal="stage-rest"] .ov-icon {
+  width: 38px;
+  height: 38px;
+  font-size: 20px;
+}
+
+.ov-backdrop[data-modal="stage-rest"] .ov-desc {
+  font-size: 13px;
+  line-height: 1.45;
+}
+
+.ov-backdrop[data-modal="stage-rest"] .ov-key {
+  margin-top: 8px;
+  padding-top: 7px;
+}
+
+.ov-backdrop[data-modal="stage-rest"] .ov-preview {
+  padding: 8px 14px;
+  margin-top: 8px;
+}
+
+.ov-backdrop[data-modal="stage-rest"] .ov-preview-title {
+  font-size: 13px;
+  margin-bottom: 4px;
+}
+
+.ov-backdrop[data-modal="stage-rest"] .ov-preview ul {
+  font-size: 12.5px;
+  line-height: 1.42;
+}
+
+.ov-backdrop[data-modal="stage-rest"] .ov-owned {
+  margin-top: 8px;
+  padding-top: 8px;
+  max-height: 54px;
+  overflow-y: auto;
+}
+
+.ov-backdrop[data-modal="stage-rest"] .ov-actions {
+  margin-top: 12px;
+}
+
+.ov-backdrop[data-modal="stage-rest"] .ov-btn {
+  padding: 10px 24px;
+  font-size: 15px;
+}
+
+/* R4 稀有度视觉分级、禁忌代价栏、双卡超进化光效、羁绊条与控池按钮 */
+.ov-rarity-pill {
+  margin-left: auto;
+  font-size: 10.5px;
+  font-weight: 800;
+  padding: 2px 7px;
+  border-radius: 999px;
+  color: var(--rarity, #9ee8ff);
+  background: color-mix(in srgb, var(--rarity, #9ee8ff) 14%, rgba(4, 16, 26, 0.85));
+  border: 1px solid color-mix(in srgb, var(--rarity, #9ee8ff) 46%, transparent);
+}
+
+.ov-card-top .ov-tag + .ov-lv {
+  margin-left: auto;
+}
+
+.ov-card.rarity-epic {
+  border-color: rgba(207, 130, 255, 0.42);
+}
+
+.ov-card.rarity-legendary {
+  border-color: rgba(255, 152, 67, 0.68);
+  border-top-color: #ff9c42;
+  background: linear-gradient(165deg, rgba(52, 26, 10, 0.94), rgba(18, 12, 22, 0.97));
+}
+
+.ov-card.rarity-cursed {
+  border-color: rgba(255, 92, 124, 0.62);
+  border-top-color: #ff4d6d;
+  background: linear-gradient(165deg, rgba(52, 10, 24, 0.95), rgba(20, 6, 14, 0.98));
+  box-shadow: inset 0 0 18px rgba(255, 77, 109, 0.14);
+}
+
+.ov-card.rarity-duo {
+  border-color: rgba(255, 229, 122, 0.78);
+  border-top-color: #ffe57a;
+  background: linear-gradient(165deg, rgba(44, 34, 8, 0.96), rgba(10, 26, 40, 0.98));
+  box-shadow: 0 0 16px rgba(255, 229, 122, 0.22), inset 0 0 20px rgba(255, 229, 122, 0.16);
+}
+
+.ov-penalty {
+  margin-top: 8px;
+  padding: 4px 8px;
+  border-radius: 7px;
+  background: rgba(255, 62, 100, 0.16);
+  border: 1px solid rgba(255, 92, 124, 0.45);
+  color: #ff9cb0;
+  font-size: 11.5px;
+  font-weight: 700;
+  line-height: 1.35;
+}
+
+.ov-btn-util {
+  padding: 10px 16px;
+  font-size: 13.5px;
+  font-weight: 700;
+}
+
+.ov-btn.secondary.ov-btn-banish {
+  border-color: rgba(255, 118, 145, 0.55);
+  background: rgba(54, 16, 28, 0.86);
+  color: #ffc2cf;
+}
+
+.ov-card:not(.selected) [data-card-hint] {
+  color: rgba(178, 220, 240, 0.68);
+}
+
+.ov-synergies {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin-top: 10px;
+  padding-top: 8px;
+  border-top: 1px solid rgba(143, 228, 255, 0.12);
+  font-size: 11.5px;
+  color: rgba(159, 232, 255, 0.76);
+}
+
+.ov-syn-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 9px;
+  border-radius: 999px;
+  background: rgba(6, 24, 36, 0.85);
+  border: 1px solid color-mix(in srgb, var(--syn, #38e8ff) 32%, transparent);
+  color: rgba(215, 242, 255, 0.76);
+  font-size: 11px;
+  font-weight: 700;
+}
+
+.ov-syn-pill.active {
+  color: var(--syn, #ffe066);
+  border-color: color-mix(in srgb, var(--syn, #ffe066) 72%, transparent);
+  background: color-mix(in srgb, var(--syn, #ffe066) 14%, rgba(6, 24, 36, 0.92));
+  box-shadow: 0 0 10px color-mix(in srgb, var(--syn, #ffe066) 24%, transparent);
+}

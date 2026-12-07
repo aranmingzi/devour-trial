@@ -1,0 +1,25 @@
+# Dependencies
+node_modules/
+
+# Build & packaging outputs
+dist/
+release/
+
+# Local logs & temp files
+*.log
+npm-debug.log*
+*.tmp
+.*.tmpdir/
+*.tmpdir/
+
+# Dev verification screenshots (local only)
+screenshots/
+
+# Environment & editor files
+.env
+.env.local
+.env.*.local
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db

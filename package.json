@@ -1,0 +1,102 @@
+{
+  "name": "devour-trial",
+  "private": true,
+  "version": "1.0.0",
+  "type": "module",
+  "main": "electron/main.cjs",
+  "license": "Apache-2.0",
+  "author": "aranmingzi",
+  "description": "吞噬试炼 — 大鱼吃小鱼 × 动作吞噬肉鸽游戏",
+  "homepage": "https://github.com/aranmingzi/devour-trial#readme",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/aranmingzi/devour-trial.git"
+  },
+  "bugs": {
+    "url": "https://github.com/aranmingzi/devour-trial/issues"
+  },
+  "keywords": [
+    "phaser3",
+    "roguelite",
+    "typescript",
+    "vite",
+    "electron",
+    "game",
+    "devour-trial"
+  ],
+  "scripts": {
+    "dev": "vite --host 127.0.0.1 --port 5178",
+    "build": "vite build",
+    "preview": "vite preview --host 127.0.0.1 --port 5179",
+    "icon": "node scripts/generate-icon.mjs",
+    "electron:dev": "electron .",
+    "pack:dir": "vite build && electron-builder --win --dir --publish never",
+    "dist:win": "vite build && electron-builder --win nsis --publish never"
+  },
+  "dependencies": {
+    "phaser": "3.80.1"
+  },
+  "devDependencies": {
+    "electron": "^45.5.0",
+    "electron-builder": "^26.18.0",
+    "typescript": "5.6.3",
+    "vite": "5.4.10"
+  },
+  "build": {
+    "appId": "com.devourtrial.game",
+    "productName": "吞噬试炼",
+    "executableName": "DevourTrial",
+    "copyright": "Copyright © 2026 Devour Trial Studio",
+    "electronLanguages": [
+      "zh-CN",
+      "en-US"
+    ],
+    "publish": null,
+    "afterExtract": "scripts/electron-win-unlock.cjs",
+    "afterPack": "scripts/electron-win-unlock.cjs",
+    "directories": {
+      "output": "release",
+      "buildResources": "build"
+    },
+    "files": [
+      "dist/**/*",
+      "electron/**/*",
+      "build/icon.ico",
+      "build/icon.png"
+    ],
+    "asar": true,
+    "win": {
+      "target": [
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        }
+      ],
+      "icon": "build/icon.ico",
+      "artifactName": "${productName}-Setup-${version}.${ext}",
+      "signExecutable": false,
+      "requestedExecutionLevel": "asInvoker"
+    },
+    "nsis": {
+      "oneClick": false,
+      "perMachine": false,
+      "allowElevation": true,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "shortcutName": "吞噬试炼",
+      "installerIcon": "build/icon.ico",
+      "uninstallerIcon": "build/icon.ico",
+      "installerHeaderIcon": "build/icon.ico",
+      "installerLanguages": [
+        "zh_CN",
+        "en_US"
+      ],
+      "language": "2052",
+      "runAfterFinish": true,
+      "deleteAppDataOnUninstall": true
+    }
+  }
+}

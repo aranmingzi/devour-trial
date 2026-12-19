@@ -298,8 +298,28 @@ export class SonarMinimap {
         else ay = this.y - 24;
       }
 
+      // 若落在左上角 HUD / 悬赏 / Buff 双轨区（x < 404, y < 216），柔和外移避让
+      if (ax < 404 && ay < 216) {
+        if (404 - ax < 216 - ay) ax = 408;
+        else ay = 220;
+      }
+      // 若落在右上角得分/珍珠面板区（x > 876, y < 162），柔和下移避让
+      if (ax > 876 && ay < 162) {
+        if (ax - 876 < 162 - ay) ax = 872;
+        else ay = 166;
+      }
+
+      let lx = ax - cos * 28;
+      let ly = ay - sin * 22;
+      if (lx < 414 && ly < 220) {
+        ly = Math.max(ly, 224);
+      }
+      if (lx > 870 && ly < 166) {
+        ly = Math.max(ly, 170);
+      }
+
       m.arrow.setPosition(ax, ay).setRotation(ang).setTint(tgt.tint).setVisible(true);
-      m.label.setPosition(ax - cos * 28, ay - sin * 22).setVisible(true);
+      m.label.setPosition(lx, ly).setVisible(true);
       const colStr = '#' + tgt.tint.toString(16).padStart(6, '0');
       if (colStr !== m.lastColor) {
         m.label.style.color = colStr;

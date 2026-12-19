@@ -58,11 +58,11 @@ export class PropManager {
 
   constructor(private scene: Phaser.Scene, private worldLayer: Phaser.GameObjects.Layer) {}
 
-  spawnForStage(world: SeaWorld) {
+  spawnForStage(world: SeaWorld, extraChests = 0) {
     this.clear();
     this.pickupRespawnT = 6;
 
-    // 1) 4 个珍珠宝箱（放在外围 4 个象限，鼓励探索危险区）
+    // 1) 4 个珍珠宝箱（放在外围 4 个象限，鼓励探索危险区；「秘宝群落」航线可额外追加宝箱）
     const quadrants: [number, number][] = [
       [-1, -1], [1, -1], [-1, 1], [1, 1],
     ];
@@ -72,6 +72,16 @@ export class PropManager {
         world,
         ARENA_CX + qx * Phaser.Math.Between(620, 1180),
         ARENA_CY + qy * Phaser.Math.Between(420, 740),
+        120,
+      );
+      this.createChest(pos.x, pos.y);
+    }
+    for (let e = 0; e < extraChests; e++) {
+      const ang = (e * Math.PI) + Math.random() * 1.2;
+      const pos = this.findSafePoint(
+        world,
+        ARENA_CX + Math.cos(ang) * Phaser.Math.Between(520, 1080),
+        ARENA_CY + Math.sin(ang) * Phaser.Math.Between(360, 680),
         120,
       );
       this.createChest(pos.x, pos.y);

@@ -846,6 +846,64 @@ function buildWorldAndPropArt(scene: Phaser.Scene) {
     tex.refresh();
   }
 
+  // 9) 深海珍珠货币球（磁吸掉落物）
+  {
+    const s = 44, c = s / 2;
+    const { tex, ctx } = getCtx(scene, 'prop-pearl', s, s);
+    const halo = ctx.createRadialGradient(c, c, 4, c, c, 21);
+    halo.addColorStop(0, 'rgba(255, 240, 160, 0.95)');
+    halo.addColorStop(0.5, 'rgba(255, 206, 84, 0.45)');
+    halo.addColorStop(1, 'rgba(255, 206, 84, 0)');
+    ctx.fillStyle = halo;
+    ctx.beginPath();
+    ctx.arc(c, c, 21, 0, Math.PI * 2);
+    ctx.fill();
+
+    const orb = ctx.createRadialGradient(c - 3, c - 4, 2, c, c, 12);
+    orb.addColorStop(0, '#ffffff');
+    orb.addColorStop(0.35, '#fff4bf');
+    orb.addColorStop(0.78, '#ffc94d');
+    orb.addColorStop(1, '#c97b18');
+    ctx.fillStyle = orb;
+    ctx.strokeStyle = '#3b2104';
+    ctx.lineWidth = 2.5;
+    ctx.beginPath();
+    ctx.arc(c, c, 11.5, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+
+    ctx.fillStyle = 'rgba(255,255,255,0.92)';
+    ctx.beginPath();
+    ctx.arc(c - 3.5, c - 4, 3.2, 0, Math.PI * 2);
+    ctx.fill();
+    tex.refresh();
+  }
+
+  // 10) 狂食暴走金环光晕（Feeding Frenzy 专属零重绘光环）
+  {
+    const s = 220, c = s / 2;
+    const { tex, ctx } = getCtx(scene, 'frenzy-ring', s, s);
+    const g = ctx.createRadialGradient(c, c, 54, c, c, 108);
+    g.addColorStop(0, 'rgba(255, 224, 96, 0)');
+    g.addColorStop(0.62, 'rgba(255, 204, 72, 0.16)');
+    g.addColorStop(0.84, 'rgba(255, 238, 148, 0.72)');
+    g.addColorStop(0.93, 'rgba(130, 255, 224, 0.48)');
+    g.addColorStop(1, 'rgba(255, 224, 96, 0)');
+    ctx.fillStyle = g;
+    ctx.beginPath();
+    ctx.arc(c, c, 108, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.strokeStyle = 'rgba(255, 240, 150, 0.85)';
+    ctx.lineWidth = 3;
+    ctx.setLineDash([14, 10]);
+    ctx.beginPath();
+    ctx.arc(c, c, 88, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.setLineDash([]);
+    tex.refresh();
+  }
+
   // 9) 育雏母鱼缓速黏液泡
   {
     const s = 44, c = s / 2;
@@ -929,10 +987,28 @@ function buildWorldAndPropArt(scene: Phaser.Scene) {
 }
 
 export function buildArt(scene: Phaser.Scene) {
-  // 玩家：亮橙色，圆脸、大眼
+  // 玩家物种 1：珊瑚猎鳍（默认均衡）
   fishTex(scene, 'fish-player', 288, {
     body: '#ff9f45', bodyTop: '#ffc06e', belly: '#ffe3b0', fin: '#ff6f2c',
     line: '#3a1c0e', stripes: 2, rim: '#fff6d8', glow: '#ffe27a',
+  });
+
+  // 玩家物种 2：疾电剑鱼（青电高速刺客）
+  fishTex(scene, 'fish-player-sword', 288, {
+    body: '#25b8e8', bodyTop: '#7ef2ff', belly: '#e4fcff', fin: '#ffd84d',
+    line: '#062638', stripes: 3, spikes: true, rim: '#ffffff', glow: '#5cf0ff', brow: true,
+  });
+
+  // 玩家物种 3：渊毒灯笼鱼（紫荧光弹幕法师）
+  fishTex(scene, 'fish-player-angler', 288, {
+    body: '#8e44d9', bodyTop: '#cc82ff', belly: '#f0d9ff', fin: '#52f2c8',
+    line: '#22093b', spots: true, broodSac: true, teeth: true, rim: '#f8e6ff', glow: '#d47aff',
+  });
+
+  // 玩家物种 4：巨颚深海鲨（绯红重装暴食巨兽）
+  fishTex(scene, 'fish-player-shark', 288, {
+    body: '#d93d5c', bodyTop: '#ff7d96', belly: '#ffd6de', fin: '#8a1b34',
+    line: '#29050e', teeth: true, spikes: true, brow: true, rim: '#ffeef2', glow: '#ff6b8a',
   });
 
   // 浮游小鱼：浅蓝绿

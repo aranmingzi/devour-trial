@@ -333,6 +333,32 @@ class SfxEngine {
     this.tone(180, 0.16, 'triangle', 0.09, 440);
     this.noise(0.12, 0.06, 1400);
   }
+
+  pearlPickup(pitch = 1) {
+    if (!this.allow('pearl', 45)) return;
+    const p = Math.min(2.0, Math.max(0.85, pitch));
+    this.tone(740 * p, 0.075, 'sine', 0.065, 1120 * p);
+    this.tone(1120 * p, 0.09, 'triangle', 0.045, 1480 * p, 0.035);
+  }
+
+  frenzyStart() {
+    this.tone(440, 0.12, 'triangle', 0.11, 660);
+    this.tone(660, 0.14, 'triangle', 0.11, 880, 0.07);
+    this.tone(880, 0.24, 'sine', 0.12, 1320, 0.14);
+    this.noise(0.14, 0.05, 2200);
+  }
+
+  buyItem() {
+    this.tone(523, 0.08, 'triangle', 0.09, 784);
+    this.tone(784, 0.12, 'sine', 0.09, 1046, 0.055);
+    this.tone(1046, 0.16, 'sine', 0.08, 1568, 0.11);
+  }
+
+  milestoneUnlock() {
+    this.tone(587, 0.11, 'triangle', 0.1, 880);
+    this.tone(880, 0.14, 'sine', 0.1, 1175, 0.08);
+    this.tone(1175, 0.24, 'sine', 0.11, 1760, 0.16);
+  }
 }
 
 export const sfx = new SfxEngine();

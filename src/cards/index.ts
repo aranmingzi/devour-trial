@@ -1,4 +1,5 @@
 import { BuffTag, BubbleHitCtx, DamagedCtx, DashStartCtx, DevourCtx, PlayerStats, createBaseStats } from '../stats';
+import { meta } from '../meta';
 import { ADVANCED_CARDS } from './advancedCards';
 import { CORE_CARDS } from './coreCards';
 import { CURSED_CARDS } from './cursedCards';
@@ -41,14 +42,85 @@ export class BuildManager {
   reset() {
     this.stacks.clear();
     this.banished.clear();
-    this.rerollsLeft = 2;
-    this.banishesLeft = 3;
-    this.stats = createBaseStats();
+    this.rerollsLeft = 2 + meta.getBonusRerolls();
+    this.banishesLeft = 3 + meta.getBonusBanishes();
+    this.recompute();
   }
 
-  /** 跨关时补给重抽次数（每关至少 2 次） */
+  /** 跨关时补给重抽次数（结合幸运基因永久加成） */
   refillStageRerolls() {
-    this.rerollsLeft = Math.max(this.rerollsLeft, 2);
+    this.rerollsLeft = Math.max(this.rerollsLeft, 2 + meta.getBonusRerolls());
+  }
+
+  /** 市场/悬赏增加重抽与屏蔽次数 */
+  addUtilCharges(rerolls: number, banishes = 0) {
+    this.rerollsLeft += rerolls;
+    this.banishesLeft += banishes;
+  }
+
+  /** 升级一张已持有但未满级的词条（深海黑市用） */
+  upgradeRandomOwnedCard(): { def: BuffDef; newStack: number } | null {
+    const upgradable: BuffDef[] = [];
+    for (const [id, count] of this.stacks.entries()) {
+      const def = BUFF_MAP[id];
+      if (def && count > 0 && count < def.maxStack) upgradable.push(def);
+    }
+    if (upgradable.length === 0) return null;
+    const picked = upgradable[Math.floor(Math.random() * upgradable.length)];
+    const newStack = this.addBuff(picked.id);
+    return { def: picked, newStack };
+  }
+
+  getOwnedCurses(): ActiveBuffEntry[] {
+    return this.getActiveList().filter((e) => e.def.rarity === 'cursed');
+  }
+
+  /** 净化移除一张随机禁忌诅咒（深海黑市用） */
+  purgeOneCurse(): BuffDef | null {
+    const curses = this.getOwnedCurses();
+    if (curses.length === 0) return null;
+    const picked = curses[Math.floor(Math.random() * curses.length)].def;
+    this.stacks.delete(picked.id);
+    this.recompute();
+    return picked;
+  }
+
+  /** 计算候选卡的超进化组合提示与羁绊差1激活提示，让三选一决策更直观 */
+  getCardHints(def: BuffDef): { duoHint?: string; synergyHint?: string } {
+    let duoHint: string | undefined;
+    if (def.rarity === 'duo') {
+      duoHint = '★ 双卡超进化 · 终极流派质变！';
+    } else {
+      for (const duo of DUO_CARDS) {
+        if (!duo.requires || this.getStacks(duo.id) > 0) continue;
+        const [a, b] = duo.requires;
+        if (a === def.id || b === def.id) {
+          const partnerId = a === def.id ? b : a;
+          const partner = BUFF_MAP[partnerId];
+          if (!partner) continue;
+          if (this.getStacks(partnerId) > 0) {
+            duoHint = `★ 集齐【${partner.name}】→ 解锁超进化「${duo.name}」!`;
+            break;
+          } else if (!duoHint) {
+            duoHint = `◇ 可与【${partner.name}】解锁「${duo.name}」`;
+          }
+        }
+      }
+    }
+
+    let synergyHint: string | undefined;
+    if (this.getStacks(def.id) === 0) {
+      const counts = this.getTagCounts();
+      const syn = SYNERGIES[def.tag];
+      const curCount = counts[def.tag];
+      const nextCount = curCount + 1;
+      const curTier = computeSynergyTier(curCount, syn.tiers);
+      const nextTier = computeSynergyTier(nextCount, syn.tiers);
+      if (nextTier > curTier) {
+        synergyHint = `▲ 选中即激活【${syn.name} ${nextCount}件套】：${syn.desc[nextTier - 1]}`;
+      }
+    }
+    return { duoHint, synergyHint };
   }
 
   getStacks(id: string): number {
@@ -114,6 +186,7 @@ export class BuildManager {
 
   recompute() {
     const s = createBaseStats();
+    meta.applyMetaToStats(s);
     for (const [id, count] of this.stacks.entries()) {
       const def = BUFF_MAP[id];
       if (def?.applyStats && count > 0) {
@@ -121,9 +194,9 @@ export class BuildManager {
       }
     }
     applySynergyBonuses(s, this.getTagCounts());
-    // R1 软上限护栏：防止无上限减伤、移速与无敌叠加
-    s.dmgTakenMul = Math.max(0.55, s.dmgTakenMul);
-    s.hitboxScale = Math.max(0.75, Math.min(1.25, s.hitboxScale));
+    // R1 软上限护栏：防止无上限减伤与异常体积
+    s.dmgTakenMul = Math.max(0.52, s.dmgTakenMul);
+    s.hitboxScale = Math.max(0.74, Math.min(1.25, s.hitboxScale));
     this.stats = s;
   }
 

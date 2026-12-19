@@ -135,9 +135,11 @@ export function updateBossAI(host: AiHost, f: Fish, dt: number, dist: number, dx
   const beamRange = Math.round(BEAM_RANGE * evo.rangeMul);
   const beamW = Math.round(82 * (evo.lv >= 3 ? 1.12 : 1));
 
-  // ---------- 霸主吞噬周围鱼群升级（战斗顺带吞鱼，严禁在猎食/献祭预警期误吞锁定目标或狂化友军） ----------
+  // ---------- 霸主吞噬周围鱼群升级（登场无敌期与第1关不触发被动误吞，防开局瞬间血量膨胀） ----------
   if (
     !f.devourable &&
+    f.bossInvulnT <= 0 &&
+    host.stageNum >= 2 &&
     f.state !== 'weak' &&
     f.state !== 'boss_split_cast' &&
     f.state !== 'feast_telegraph' &&

@@ -6,6 +6,52 @@ export type BiomeId = 'coral' | 'thermal' | 'kelp' | 'glacial' | 'abyss';
 
 export const BIOME_ORDER: readonly BiomeId[] = ['coral', 'thermal', 'kelp', 'glacial', 'abyss'] as const;
 
+export type PortalBonusId = 'double_pearls' | 'bonus_draft' | 'rich_chests' | 'special_surge';
+
+export interface PortalBonusDef {
+  id: PortalBonusId;
+  name: string;
+  desc: string;
+  accent: string;
+  icon: string;
+}
+
+export const PORTAL_BONUSES: Record<PortalBonusId, PortalBonusDef> = {
+  double_pearls: {
+    id: 'double_pearls',
+    name: '珍珠丰潮',
+    desc: '本关掉落与宝箱珍珠收益 +65%',
+    accent: '#ffe066',
+    icon: '◉',
+  },
+  bonus_draft: {
+    id: 'bonus_draft',
+    name: '基因泉涌',
+    desc: '进入本关立刻赠送 1 次免费进化三选一',
+    accent: '#7ef2ff',
+    icon: '✦',
+  },
+  rich_chests: {
+    id: 'rich_chests',
+    name: '秘宝群落',
+    desc: '海域额外刷新 2 个珍珠宝箱（共 6 个）',
+    accent: '#ffbe4d',
+    icon: '◈',
+  },
+  special_surge: {
+    id: 'special_surge',
+    name: '生态狂潮',
+    desc: '特殊生态鱼刷新翻倍 · 正面 Buff 时长 +25%',
+    accent: '#9dffb0',
+    icon: '★',
+  },
+};
+
+export interface RouteOption {
+  stageCfg: StageConfig;
+  bonus: PortalBonusDef;
+}
+
 export interface StageTheme {
   waterTopLeft: number;
   waterTopRight: number;
@@ -467,10 +513,14 @@ const ALL_BOSS_MOVES: readonly BossMoveId[] = [
   'charge', 'nova', 'doubleLunge', 'spiral', 'beam', 'cross_beam', 'homing_mines', 'vortex', 'barrage', 'quake',
 ];
 
-export function getStageConfig(stageNum: number, initialBiome: BiomeId = startBiome): StageConfig {
+export function getStageConfig(
+  stageNum: number,
+  initialBiome: BiomeId = startBiome,
+  explicitBiome?: BiomeId,
+): StageConfig {
   const num = Math.max(1, stageNum);
   const startIdx = BIOME_ORDER.indexOf(initialBiome);
-  const biomeId = BIOME_ORDER[(startIdx + num - 1) % BIOME_ORDER.length];
+  const biomeId = explicitBiome ?? BIOME_ORDER[(startIdx + num - 1) % BIOME_ORDER.length];
   const loop = Math.floor((num - 1) / BIOME_ORDER.length);
   const meta = BIOME_META[biomeId];
   const mapBuff = MAP_BUFFS[biomeId];
@@ -481,33 +531,33 @@ export function getStageConfig(stageNum: number, initialBiome: BiomeId = startBi
       ? [...ALL_BOSS_MOVES]
       : [...meta.baseMoves];
 
-  const name = loop > 0 ? `${meta.name} · 深度 ${loop + 1}` : meta.name;
+  const name = loop > 0 ? `${meta.name} · 无尽深度 ${loop + 1}` : meta.name;
 
   const s = num - 1;
-  const enemyShrinkScale = Number((1 / (1 + s * 0.38 + s * s * 0.08)).toFixed(3));
-  const enemyDmgScale = Number((1 + s * 0.24 + s * s * 0.04).toFixed(2));
-  const enemySpeedScale = Number(Math.min(1.52, 1 + s * 0.11).toFixed(2));
-  const enemyCdScale = Number(Math.max(0.54, 1 / (1 + s * 0.14)).toFixed(2));
-  const enemyProjScale = Number(Math.min(1.5, 1 + s * 0.1).toFixed(2));
-  const eliteChanceBonus = Math.min(0.45, s * 0.1);
+  const enemyShrinkScale = Number((1 / (1 + s * 0.34 + s * s * 0.06)).toFixed(3));
+  const enemyDmgScale = Number((1 + s * 0.2 + s * s * 0.035).toFixed(2));
+  const enemySpeedScale = Number(Math.min(1.48, 1 + s * 0.1).toFixed(2));
+  const enemyCdScale = Number(Math.max(0.58, 1 / (1 + s * 0.12)).toFixed(2));
+  const enemyProjScale = Number(Math.min(1.45, 1 + s * 0.09).toFixed(2));
+  const eliteChanceBonus = Math.min(0.42, s * 0.09);
   const extraAttackTokens = Math.min(3, Math.floor((s + 1) / 2));
   const unlockShift = Math.min(72, s * 16);
-  const bossShrinkScale = Number((1 / (1 + s * 0.26)).toFixed(3));
+  const bossShrinkScale = Number((1 / (1 + s * 0.22)).toFixed(3));
   const tankMul = Number((1 / enemyShrinkScale).toFixed(2));
   const pressureLabel = num >= 2 ? `深潜压力 ×${tankMul}` : '';
-  const abyssalHealMul = num <= 1 ? 1.0 : num === 2 ? 0.85 : num === 3 ? 0.72 : num === 4 ? 0.6 : 0.5;
-  const abyssalDashCdMul = num <= 2 ? 1.0 : num === 3 ? 1.1 : num === 4 ? 1.18 : 1.24;
-  const doubleAffixChance = num <= 3 ? 0 : num === 4 ? 0.25 : 0.42;
+  const abyssalHealMul = num <= 1 ? 1.0 : num === 2 ? 0.9 : num === 3 ? 0.82 : num === 4 ? 0.74 : 0.66;
+  const abyssalDashCdMul = num <= 2 ? 1.0 : num === 3 ? 1.06 : num === 4 ? 1.12 : 1.16;
+  const doubleAffixChance = num <= 3 ? 0 : num === 4 ? 0.22 : 0.38;
   const abyssalLawDesc =
     num <= 1
       ? ''
       : num === 2
-        ? '深渊法则：回复 -15% · 解锁瘴疫禁疗 / 破盾 / 炽焰精英'
+        ? '深渊法则：回复 -10% · 解锁瘴疫 / 破盾 / 炽焰精英'
         : num === 3
-          ? '深渊法则：回复 -28% · 冲刺冷却 +10% · 解锁闪现 / 狙击精英与霸主连携'
+          ? '深渊法则：回复 -18% · 冲刺冷却 +6% · 全 9 种精英解锁 + 霸主双生分裂觉醒'
           : num === 4
-            ? '深渊法则：回复 -40% · 冲刺冷却 +18% · 25% 双词缀精英觉醒'
-            : '终焉深渊：回复 -50% · 冲刺冷却 +24% · 42% 双词缀精英与狂潮加速';
+            ? '深渊法则：回复 -26% · 冲刺冷却 +12% · 22% 双词缀精英觉醒'
+            : '终焉深渊：回复 -34% · 冲刺冷却 +16% · 38% 双词缀精英与狂潮加速';
 
   const biomeSignature: Record<BiomeId, BossMechanicId> = {
     coral: 'pack_empower',
@@ -518,7 +568,6 @@ export function getStageConfig(stageNum: number, initialBiome: BiomeId = startBi
   };
   const mechSet = new Set<BossMechanicId>([
     'feast_evo',
-    'twin_split',
     'pack_empower',
     'abyssal_blink',
     biomeSignature[biomeId],
@@ -528,6 +577,7 @@ export function getStageConfig(stageNum: number, initialBiome: BiomeId = startBi
     mechSet.add('tide_corrupt');
   }
   if (num >= 3) {
+    mechSet.add('twin_split');
     mechSet.add('element_barrier');
     mechSet.add('sacrifice_drain');
     mechSet.add('status_purge');
@@ -544,14 +594,14 @@ export function getStageConfig(stageNum: number, initialBiome: BiomeId = startBi
   const bossMechanics = [...mechSet];
   const bossMechanicDesc =
     num <= 1
-      ? '霸主机制：爆发无敌 · 50%双生分裂 · 吞鱼进化(Lv.1–5) · 海皇号令 · 暗流瞬移'
+      ? '霸主机制：吞鱼进化(Lv.1–5) · 海皇号令 · 暗流瞬移（清爽 1v1 决战）'
       : num === 2
-        ? '霸主新增：荆棘反伤壳 + 炽焰封路尾迹（完整继承前关全部机制）'
+        ? '霸主新增：荆棘反伤壳 + 炽焰封路尾迹（完整继承前关机制）'
         : num === 3
-          ? '霸主新增：逆属性免疫壁垒 + 活体献祭回血盾 + 周期异常净化（累积叠加）'
+          ? '霸主新增：50%双生分裂 + 逆属性壁垒 + 活体献祭（累积叠加）'
           : num === 4
-            ? '霸主新增：深渊浮雷牢笼 + 三连幽影瞬斩 + 幽影幻象突袭（累积叠加）'
-            : '终焉满载霸主：全 13 项机制叠加 + 强制属性反转脉冲 + 周期无敌强袭！';
+            ? '霸主新增：深渊浮雷牢笼 + 三连幽影瞬斩 + 幽影幻象（累积叠加）'
+            : '终焉满载霸主：全机制集大成 + 强制属性反转 + 无敌强袭（通关即可远征制霸！）';
 
   return {
     stageNum: num,
@@ -590,4 +640,42 @@ export function getStageConfig(stageNum: number, initialBiome: BiomeId = startBi
     mapBuff,
     theme,
   };
+}
+
+/** 哈迪斯式「下一海域二选一」路线抽取：优先从未探访的生态海域中抽取 2 条带不同航线悬赏的入口 */
+export function rollRouteOptions(
+  nextStageNum: number,
+  visitedBiomes: readonly BiomeId[],
+  currentBiome: BiomeId,
+): RouteOption[] {
+  const unvisited = BIOME_ORDER.filter((b) => !visitedBiomes.includes(b));
+  let pool: BiomeId[];
+  if (unvisited.length >= 2) {
+    pool = [...unvisited];
+  } else if (unvisited.length === 1) {
+    // 第 5 关：剩余最后 1 座未探访海域 + 1 座磁暴海沟/任意其他海域变体（保证总有 2 个选择或终局入口）
+    const others = BIOME_ORDER.filter((b) => b !== unvisited[0] && b !== currentBiome);
+    const alt = others[Math.floor(Math.random() * others.length)] ?? BIOME_ORDER[0];
+    pool = [unvisited[0], alt];
+  } else {
+    pool = BIOME_ORDER.filter((b) => b !== currentBiome);
+  }
+
+  // 洗牌抽 2 个不同海域
+  for (let i = pool.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [pool[i], pool[j]] = [pool[j], pool[i]];
+  }
+  const chosenBiomes = pool.slice(0, 2);
+
+  const bonusIds: PortalBonusId[] = ['double_pearls', 'bonus_draft', 'rich_chests', 'special_surge'];
+  for (let i = bonusIds.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [bonusIds[i], bonusIds[j]] = [bonusIds[j], bonusIds[i]];
+  }
+
+  return chosenBiomes.map((bid, idx) => ({
+    stageCfg: getStageConfig(nextStageNum, startBiome, bid),
+    bonus: PORTAL_BONUSES[bonusIds[idx]],
+  }));
 }

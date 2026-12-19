@@ -10,9 +10,17 @@ import { sfx } from '../sfx';
 import { Fish, destroyFishSprites, faceAngle, fishScale, makeFish } from '../fish';
 import { BUFF_MAP, BuildManager } from '../buffs';
 import { CombatHost, PlayerStats } from '../stats';
-import { DomOverlay } from '../overlay';
+import { DomOverlay, DraftChoice, MarketItemId, MarketOffer } from '../overlay';
 import { ELEMENT_META, ELEMENTS, ElementId, counterOf, doesCounter, randomElement } from '../elements';
-import { StageConfig, getStageConfig } from '../stages';
+import {
+  BiomeId,
+  PORTAL_BONUSES,
+  PortalBonusId,
+  StageConfig,
+  getStageConfig,
+  rollRouteOptions,
+} from '../stages';
+import { MilestoneDef, SpeciesDef, meta } from '../meta';
 import { SeaWorld } from '../world';
 import { SonarMinimap } from '../minimap';
 import { PearlChest, PropManager, WorldPickup } from '../props';
@@ -112,6 +120,29 @@ interface PendingDraft {
   subtitle: string;
 }
 
+interface PearlOrb {
+  img: Phaser.GameObjects.Image;
+  x: number;
+  y: number;
+  vx: number;
+  vy: number;
+  value: number;
+  life: number;
+  phase: number;
+  active: boolean;
+}
+
+type BountyKind = 'special_fish' | 'chests' | 'combo8' | 'elites' | 'shrine';
+
+interface StageBounty {
+  kind: BountyKind;
+  label: string;
+  target: number;
+  progress: number;
+  done: boolean;
+  rewardPearls: number;
+}
+
 const DEPTH = { fish: 10, boss: 11, hazard: 12.5, bubble: 13, player: 14, overlay: 15 };
 /** 连击窗口（秒）：窗口内继续吞噬 / 打断 / 弱点命中 / 破甲即可续连 */
 const COMBO_WINDOW = 3.5;
@@ -136,6 +167,7 @@ export class GameScene extends Phaser.Scene implements CombatHost, AiHost {
   private playerSpr!: Phaser.GameObjects.Image;
   playerElemSpr!: Phaser.GameObjects.Image;
   private playerRangeSpr!: Phaser.GameObjects.Image;
+  private frenzyRingSpr!: Phaser.GameObjects.Image;
   private stunHaloSpr!: Phaser.GameObjects.Image;
   private shieldRingSpr!: Phaser.GameObjects.Image;
   private inkVigSpr!: Phaser.GameObjects.Image;
@@ -147,6 +179,11 @@ export class GameScene extends Phaser.Scene implements CombatHost, AiHost {
   private hpBarFill!: Phaser.GameObjects.Image;
   private sizeBarFill!: Phaser.GameObjects.Image;
   private dashBarFill!: Phaser.GameObjects.Image;
+  private frenzyBarFill!: Phaser.GameObjects.Image;
+  private frenzyTxt!: Phaser.GameObjects.Text;
+  private pearlTxt!: Phaser.GameObjects.Text;
+  private bountyBg!: Phaser.GameObjects.Rectangle;
+  private bountyTxt!: Phaser.GameObjects.Text;
   private bossHudContainer!: Phaser.GameObjects.Container;
   private bossBarBg1!: Phaser.GameObjects.Rectangle;
   private bossBarFill!: Phaser.GameObjects.Image;
@@ -186,15 +223,42 @@ export class GameScene extends Phaser.Scene implements CombatHost, AiHost {
   private freeHazards: HazardOrb[] = [];
   bossStrikes: BossStrikeZone[] = [];
   private freeBossStrikes: BossStrikeZone[] = [];
+  pearls: PearlOrb[] = [];
+  private freePearls: PearlOrb[] = [];
   /** 多霸主列表（支持 50% 双生分裂，保留 boss 兼容访问器） */
   bosses: Fish[] = [];
   get boss(): Fish | null { return this.bosses[0] ?? null; }
   set boss(v: Fish | null) { this.bosses = v ? [v] : []; }
 
+  species: SpeciesDef = meta.getSelectedSpecies();
   stageNum = 1;
   stageCfg: StageConfig = getStageConfig(1);
+  visitedBiomes: BiomeId[] = [];
+  activePortalBonus: PortalBonusId | null = null;
+  moltStage = 0;
+  endlessMode = false;
+  private victorySettled = false;
   milestoneIdx = 0;
   private pendingDrafts: PendingDraft[] = [];
+
+  /** Game Loop 经济、狂食暴走与动态海域悬赏 */
+  runPearls = 0;
+  totalRunPearls = 0;
+  elitesEaten = 0;
+  bossesDevoured = 0;
+  frenzyCharge = 0;
+  frenzyT = 0;
+  frenzyMaxT = 5.5;
+  private frenzyExtUsed = 0;
+  private frenzyTriggers = 0;
+  private frenzyIdleT = 0;
+  private pearlPitchT = 0;
+  private pearlChain = 0;
+  private elemShiftHasteT = 0;
+  stageBounty!: StageBounty;
+  private goldenSchoolTriggered = false;
+  private nextStageBonusShield = 0;
+  private nextStageFrenzyBoost = false;
 
   private keys!: Record<string, Phaser.Input.Keyboard.Key>;
   private wasRight = false;
@@ -261,6 +325,9 @@ export class GameScene extends Phaser.Scene implements CombatHost, AiHost {
   private lastSize = '';
   private lastScore = '';
   private lastEaten = '';
+  private lastPearlStr = '';
+  private lastFrenzyStr = '';
+  private lastBountyStr = '';
   private lastTime = '';
   private lastDash = '';
   private lastStatus = '';
@@ -415,6 +482,13 @@ export class GameScene extends Phaser.Scene implements CombatHost, AiHost {
       const tierName = ['', '狂热', '怒涛', '噩潮', '深渊狂宴'][tier];
       this.fx.pop(p.x, p.y - p.len * 0.7 - 20, `${tierName} ×${this.combo}！`, color, 26);
       this.fx.ring(p.x, p.y, p.len * 0.4, p.len * 1.8, Phaser.Display.Color.HexStringToColor(color).color, 460);
+    }
+
+    if (this.combo >= 12) {
+      this.notifyMilestone(meta.unlockMilestone('combo_12'));
+    }
+    if (this.stageBounty && !this.stageBounty.done && this.stageBounty.kind === 'combo8') {
+      this.advanceBounty(this.combo, true);
     }
 
     if (this.combo >= 2) {
@@ -719,13 +793,35 @@ export class GameScene extends Phaser.Scene implements CombatHost, AiHost {
   // ---------------------------------------------------------------- 生命周期
 
   create() {
+    this.species = meta.getSelectedSpecies();
     this.build.reset();
     this.status.reset();
     this.difficulty = getDifficulty();
     this.stageNum = 1;
     this.stageCfg = getStageConfig(1);
+    this.visitedBiomes = [this.stageCfg.biomeId];
+    this.activePortalBonus = null;
+    this.moltStage = 0;
+    this.endlessMode = false;
+    this.victorySettled = false;
     this.milestoneIdx = 0;
     this.pendingDrafts = [];
+    this.runPearls = 0;
+    this.totalRunPearls = 0;
+    this.elitesEaten = 0;
+    this.bossesDevoured = 0;
+    this.frenzyCharge = 0;
+    this.frenzyT = 0;
+    this.frenzyMaxT = meta.getFrenzyDurationSec();
+    this.frenzyExtUsed = 0;
+    this.frenzyTriggers = 0;
+    this.frenzyIdleT = 0;
+    this.pearlPitchT = 0;
+    this.pearlChain = 0;
+    this.elemShiftHasteT = 0;
+    this.goldenSchoolTriggered = false;
+    this.nextStageBonusShield = 0;
+    this.nextStageFrenzyBoost = false;
     this.threatTimer = 0;
     this.threatTier = 0;
     this.bloodScentT = 0;
@@ -743,6 +839,8 @@ export class GameScene extends Phaser.Scene implements CombatHost, AiHost {
     this.freeHazards = [];
     this.bossStrikes = [];
     this.freeBossStrikes = [];
+    this.pearls = [];
+    this.freePearls = [];
     this.boss = null;
 
     this.elapsed = 0;
@@ -788,7 +886,7 @@ export class GameScene extends Phaser.Scene implements CombatHost, AiHost {
     this.bossDefeated = false;
     this.pauseBox = null;
     this.resultBox = null;
-    this.lastHp = this.lastSize = this.lastScore = this.lastEaten = this.lastTime = this.lastDash = this.lastStatus = this.lastDebuffStatus = this.lastThreat = this.lastBossLine1 = this.lastBossLine2 = this.lastBossStatusStr = this.lastBossStatusColor = '';
+    this.lastHp = this.lastSize = this.lastScore = this.lastEaten = this.lastPearlStr = this.lastFrenzyStr = this.lastBountyStr = this.lastTime = this.lastDash = this.lastStatus = this.lastDebuffStatus = this.lastThreat = this.lastBossLine1 = this.lastBossLine2 = this.lastBossStatusStr = this.lastBossStatusColor = '';
     this.bossLabelRefreshT = 0;
     this.lastTwinMode = -1;
     this.lastElem = null;
@@ -804,14 +902,15 @@ export class GameScene extends Phaser.Scene implements CombatHost, AiHost {
     this.uiCam = this.cameras.add(0, 0, W, H);
     this.uiCam.ignore(this.worldLayer);
 
+    const initMaxHp = Math.max(60, Math.round((PLAYER.hpBase + this.stats.maxHpFlat) * this.stats.maxHpMul));
     this.p = {
       x: ARENA_CX, y: ARENA_CY,
       len: PLAYER.startLen, targetLen: PLAYER.startLen,
       vx: 0, vy: 0, facing: 0,
-      hp: PLAYER.hpBase, maxHp: PLAYER.hpBase,
+      hp: initMaxHp, maxHp: initMaxHp,
       dashT: 0, dashCd: 0, dashDir: 0,
       stun: 0, invuln: 0, bubbleCd: 0,
-      element: 'volt',
+      element: this.species.startElement,
       elemFlashT: 0,
       speedBoostT: 0,
       speedBoostMul: 1,
@@ -819,6 +918,8 @@ export class GameScene extends Phaser.Scene implements CombatHost, AiHost {
       surgeBuffT: 0,
       slowT: 0,
     };
+    const startShield = meta.getStartShield();
+    if (startShield > 0) this.grantShield(startShield, Math.round(initMaxHp * 0.45));
 
     // 2) 世界背景、地形、道具、特效与浮层
     this.bg = new Backdrop(this, true, this.stageCfg.theme, true, this.worldLayer);
@@ -862,24 +963,38 @@ export class GameScene extends Phaser.Scene implements CombatHost, AiHost {
       });
     }
 
+    // 深海珍珠货币对象池（磁吸拾取，零 Graphics.clear）
+    for (let i = 0; i < 64; i++) {
+      const img = this.add.image(0, 0, 'prop-pearl').setDepth(DEPTH.bubble - 0.3).setScale(0.76).setVisible(false);
+      this.worldLayer.add(img);
+      this.freePearls.push({
+        img, x: 0, y: 0, vx: 0, vy: 0, value: 1, life: 0, phase: 0, active: false,
+      });
+    }
+
     // 4) 玩家与跟随镜头
     this.playerRangeSpr = this.add.image(this.p.x, this.p.y, 'range-ring')
       .setDepth(DEPTH.player - 0.5)
       .setAlpha(0.16);
+    this.frenzyRingSpr = this.add.image(this.p.x, this.p.y, 'frenzy-ring')
+      .setDepth(DEPTH.player - 0.3)
+      .setBlendMode(Phaser.BlendModes.ADD)
+      .setVisible(false);
     this.shieldRingSpr = this.add.image(this.p.x, this.p.y, 'shield-ring')
       .setDepth(DEPTH.player + 0.35)
       .setBlendMode(Phaser.BlendModes.ADD)
       .setVisible(false);
-    this.playerSpr = this.add.image(this.p.x, this.p.y, 'fish-player')
+    const pTex = this.species.tex;
+    this.playerSpr = this.add.image(this.p.x, this.p.y, pTex)
       .setDepth(DEPTH.player)
-      .setScale(this.p.len / TEX_LEN['fish-player']);
+      .setScale(this.p.len / (TEX_LEN[pTex] || TEX_LEN['fish-player']));
     this.playerElemSpr = this.add.image(this.p.x, this.p.y - 36, ELEMENT_META[this.p.element].tex)
       .setDepth(DEPTH.player + 0.5)
       .setScale(0.42);
     this.stunHaloSpr = this.add.image(this.p.x, this.p.y - 46, 'stun-halo')
       .setDepth(DEPTH.player + 0.7)
       .setVisible(false);
-    this.worldLayer.add([this.playerRangeSpr, this.shieldRingSpr, this.playerSpr, this.playerElemSpr, this.stunHaloSpr]);
+    this.worldLayer.add([this.playerRangeSpr, this.frenzyRingSpr, this.shieldRingSpr, this.playerSpr, this.playerElemSpr, this.stunHaloSpr]);
 
     this.worldCam.startFollow(this.playerSpr, true, 0.12, 0.12);
     this.worldCam.centerOn(this.p.x, this.p.y);
@@ -910,8 +1025,20 @@ export class GameScene extends Phaser.Scene implements CombatHost, AiHost {
       if (pt.rightButtonDown() && !this.paused && !this.over && !this.overlay.isOpen) this.dashBuf = 0.18;
     });
 
+    this.stageBounty = this.rollStageBounty(1);
     this.spawnInitialStageFish();
-    this.showBanner(`${this.stageCfg.subtitle} · 广阔海域探索开启`, '#e6fcff', 1700);
+    this.showBanner(`${this.stageCfg.subtitle} · ${this.species.name}深潜启航`, '#e6fcff', 1700);
+    if (meta.hasOpeningFreeDraft()) {
+      this.time.delayedCall(260, () => {
+        if (!this.over) {
+          this.queueDraft(
+            '幸运基因 Lv.2+ · 开局礼遇',
+            '初始基因进化三选一',
+            '先发制人，选择你的核心开局构筑！',
+          );
+        }
+      });
+    }
 
     (window as unknown as { __gs: GameScene }).__gs = this;
   }
@@ -1008,15 +1135,21 @@ export class GameScene extends Phaser.Scene implements CombatHost, AiHost {
     this.pressureBadgeT = mk(342, 86, 11.5, '#ffbe6b', true).setOrigin(1, 0.5).setStroke('#241204', 3);
     this.pressureBadgeT.setText(this.stageCfg.pressureLabel || '');
 
-    // 限时增益（绿/青行）与异常状态/Debuff（红/橙行）双轨分层指示
-    this.statusBuffT = mk(30, 146, 13, '#7ef2ff', true).setOrigin(0, 0.5).setStroke('#041822', 4);
-    this.statusDebuffT = mk(30, 166, 13, '#ff9fb4', true).setOrigin(0, 0.5).setStroke('#240610', 4);
+    // 阶段海域悬赏小胶囊 + 限时增益/异常双轨指示
+    this.bountyBg = addUi(this.add.rectangle(24, 138, 348, 22, 0x0a2130, 0.84).setOrigin(0, 0).setDepth(101));
+    this.bountyBg.setStrokeStyle(1, 0xffd86b, 0.42);
+    this.bountyTxt = mk(34, 149, 12, '#ffe482', true).setOrigin(0, 0.5).setStroke('#041520', 3);
 
-    hint(928, 34, '得分', '#8fe4ff');
-    this.scoreT = mk(928, 48, 30, '#ffe07a', true);
-    hint(1112, 34, '吞噬', '#8fe4ff');
-    this.eatenT = mk(1112, 48, 26, '#9dffb0', true);
-    this.threatTxt = mk(928, 96, 13, '#8fe4ff', true).setOrigin(0, 0);
+    this.statusBuffT = mk(30, 174, 13, '#7ef2ff', true).setOrigin(0, 0.5).setStroke('#041822', 4);
+    this.statusDebuffT = mk(30, 194, 13, '#ff9fb4', true).setOrigin(0, 0.5).setStroke('#240610', 4);
+
+    hint(924, 34, '得分', '#8fe4ff');
+    this.scoreT = mk(924, 48, 26, '#ffe07a', true);
+    hint(1068, 34, '吞噬', '#8fe4ff');
+    this.eatenT = mk(1068, 48, 24, '#9dffb0', true);
+    hint(1152, 34, '珍珠 ◉', '#ffe066');
+    this.pearlTxt = mk(1152, 48, 24, '#ffe47a', true);
+    this.threatTxt = mk(924, 96, 13, '#8fe4ff', true).setOrigin(0, 0);
     this.timeT = mk(1236, 96, 15, '#bfe9f5').setOrigin(1, 0);
 
     // 顶部居中常驻地图生态 Buff 铭牌（霸主登场时自动紧贴霸主血条下方，紧凑不压视野）
@@ -1067,28 +1200,33 @@ export class GameScene extends Phaser.Scene implements CombatHost, AiHost {
         .setVisible(false),
     );
 
-    // 底部操作条
+    // 底部操作条（冲刺条 + 狂食暴走能量条 + 元素克制 + 简明按键提示）
     const strip = addUi(this.add.graphics().setDepth(101));
-    strip.fillStyle(0x03141d, 0.8);
+    strip.fillStyle(0x03141d, 0.84);
     strip.fillRoundedRect(24, 662, 1232, 44, 12);
-    strip.lineStyle(1.5, 0x8fe4ff, 0.12);
+    strip.lineStyle(1.5, 0x8fe4ff, 0.14);
     strip.strokeRoundedRect(24, 662, 1232, 44, 12);
     strip.fillStyle(0x06202b, 0.95);
-    strip.fillRoundedRect(92, 678, 190, 12, 6);
+    strip.fillRoundedRect(88, 678, 150, 12, 6);
+    strip.fillRoundedRect(356, 678, 168, 12, 6);
 
-    this.dashBarFill = addUi(this.add.image(92, 678, 'hud-bar-dash').setOrigin(0, 0).setDepth(102));
+    this.dashBarFill = addUi(this.add.image(88, 678, 'hud-bar-dash').setOrigin(0, 0).setScale(150 / 190, 1).setDepth(102));
+    this.frenzyBarFill = addUi(this.add.image(356, 678, 'hud-bar-dash').setOrigin(0, 0).setScale(168 / 190, 1).setDepth(102));
 
-    hint(46, 684, '冲刺', '#8fe4ff');
-    this.dashTxt = mk(292, 684, 13, '#bfefff').setOrigin(0, 0.5).setAlpha(0.9);
+    hint(44, 684, '冲刺', '#8fe4ff');
+    this.dashTxt = mk(246, 684, 12.5, '#bfefff').setOrigin(0, 0.5).setAlpha(0.92);
 
-    this.elemHudIcon = addUi(this.add.image(392, 684, ELEMENT_META[this.p.element].tex).setDepth(103).setScale(0.46));
-    this.elemHudLabel = mk(414, 684, 14, '#38e8ff', true).setOrigin(0, 0.5);
-    this.elemHudCounter = mk(484, 684, 12, '#cfeeff').setOrigin(0, 0.5).setAlpha(0.85);
+    hint(314, 684, '狂食', '#ffe066');
+    this.frenzyTxt = mk(532, 684, 12.5, '#ffe066', true).setOrigin(0, 0.5);
+
+    this.elemHudIcon = addUi(this.add.image(664, 684, ELEMENT_META[this.p.element].tex).setDepth(103).setScale(0.45));
+    this.elemHudLabel = mk(686, 684, 14, '#38e8ff', true).setOrigin(0, 0.5);
+    this.elemHudCounter = mk(742, 684, 12, '#cfeeff').setOrigin(0, 0.5).setAlpha(0.88);
 
     addUi(
-      this.add.text(1238, 684, 'WASD 探索 · 左键 水泡 · 空格/右键 冲刺 · 寻宝/祭坛 · ESC 暂停', {
-        fontFamily: FONT, fontSize: '12px', color: '#cfeeff',
-      }).setOrigin(1, 0.5).setDepth(103).setAlpha(0.58),
+      this.add.text(1240, 684, 'WASD · 左键水泡 · 空格/右键冲刺 · ESC暂停', {
+        fontFamily: FONT, fontSize: '11.5px', color: '#cfeeff',
+      }).setOrigin(1, 0.5).setDepth(103).setAlpha(0.62),
     );
 
     this.bannerT = addUi(
@@ -1186,8 +1324,19 @@ export class GameScene extends Phaser.Scene implements CombatHost, AiHost {
 
     const dashCdFull = this.getEffectiveDashCd();
     const dr = 1 - Phaser.Math.Clamp(p.dashCd / dashCdFull, 0, 1);
-    this.dashBarFill.setTint(this.dashChainCount >= 2 ? 0xffa64d : dr >= 0.999 ? 0x9dffb0 : 0x5fb6d4);
+    this.dashBarFill.setTint(this.dashChainCount >= 3 ? 0xffbe6b : dr >= 0.999 ? 0x9dffb0 : 0x5fb6d4);
     this.dashBarFill.setCrop(0, 0, Math.max(3, Math.round(190 * dr)), 12);
+
+    const frenzyActive = this.frenzyT > 0;
+    const fr = frenzyActive ? Phaser.Math.Clamp(this.frenzyT / Math.max(1, this.frenzyMaxT), 0, 1) : Phaser.Math.Clamp(this.frenzyCharge / 100, 0, 1);
+    this.frenzyBarFill.setVisible(fr > 0.005);
+    this.frenzyBarFill.setTint(frenzyActive ? (Math.sin(this.elapsed * 18) > 0 ? 0xffe066 : 0x9dffb0) : 0xffb84d);
+    this.frenzyBarFill.setCrop(0, 0, Math.max(2, Math.round(190 * fr)), 12);
+    const frStr = frenzyActive ? `🔥 暴走 ${this.frenzyT.toFixed(1)}s!` : `${Math.floor(this.frenzyCharge)}%`;
+    if (frStr !== this.lastFrenzyStr) {
+      this.frenzyTxt.setText(frStr).setColor(frenzyActive ? '#9dffb0' : '#ffe066');
+      this.lastFrenzyStr = frStr;
+    }
 
     if (p.element !== this.lastElem) {
       this.lastElem = p.element;
@@ -1197,8 +1346,21 @@ export class GameScene extends Phaser.Scene implements CombatHost, AiHost {
       this.elemHudIcon.setTexture(em.tex);
       this.elemHudLabel.setText(`${em.name}${em.symbol}`).setColor(em.color);
       this.elemHudCounter.setText(
-        `克制 ${targetMeta.name}${targetMeta.symbol} (+50%削弱 · ${Math.round((s.devourRatio + s.counterDevourBonus) * 100)}%强吞)  |  电≈ > 毒◇ > 光△`,
+        `克 ${targetMeta.name}${targetMeta.symbol} (+50% · ${Math.round((s.devourRatio + s.counterDevourBonus) * 100)}%强吞)`,
       );
+    }
+
+    // 阶段海域悬赏状态更新
+    if (this.stageBounty) {
+      const b = this.stageBounty;
+      const bStr = b.done
+        ? `✓ 悬赏达成：${b.label}（+${b.rewardPearls}◉）`
+        : `★ 悬赏：${b.label} (${b.progress}/${b.target}) · 奖 ${b.rewardPearls}◉`;
+      if (bStr !== this.lastBountyStr) {
+        this.bountyTxt.setText(bStr).setColor(b.done ? '#9dffb0' : '#ffe482');
+        this.bountyBg.setStrokeStyle(1, b.done ? 0x9dffb0 : 0xffd86b, b.done ? 0.65 : 0.42);
+        this.lastBountyStr = bStr;
+      }
     }
 
     // 限时增益与负面异常双轨分层展示
@@ -1208,9 +1370,12 @@ export class GameScene extends Phaser.Scene implements CombatHost, AiHost {
       this.bloodScentT,
       this.props.shrine?.state === 'active' ? this.props.shrine.guardsRemaining : 0,
     );
-    if (rows.buffs !== this.lastStatus) {
-      this.statusBuffT.setText(rows.buffs);
-      this.lastStatus = rows.buffs;
+    const buffLine = this.frenzyT > 0
+      ? (rows.buffs ? `🔥 狂食暴走 ${Math.ceil(this.frenzyT)}s   ${rows.buffs}` : `🔥 狂食暴走 ${Math.ceil(this.frenzyT)}s（磁吸/越级/双倍珍珠）`)
+      : rows.buffs;
+    if (buffLine !== this.lastStatus) {
+      this.statusBuffT.setText(buffLine);
+      this.lastStatus = buffLine;
     }
     const debuffStr = this.pressureActive
       ? (rows.debuffs ? `⚠ 深渊高压掉体重   ${rows.debuffs}` : '⚠ 深渊高压掉体重 · 快吃鱼!')
@@ -1219,7 +1384,7 @@ export class GameScene extends Phaser.Scene implements CombatHost, AiHost {
       this.statusDebuffT.setText(debuffStr);
       this.lastDebuffStatus = debuffStr;
     }
-    this.statusDebuffT.setY(rows.buffs ? 166 : 146);
+    this.statusDebuffT.setY(buffLine ? 194 : 174);
 
     this.mapBuffBox.setY(this.bossActive && this.boss ? 133 : 32);
 
@@ -1388,6 +1553,9 @@ export class GameScene extends Phaser.Scene implements CombatHost, AiHost {
     const eaStr = `${this.eaten}`;
     if (eaStr !== this.lastEaten) { this.eatenT.setText(eaStr); this.lastEaten = eaStr; }
 
+    const pStr = `${this.runPearls}`;
+    if (pStr !== this.lastPearlStr) { this.pearlTxt.setText(pStr); this.lastPearlStr = pStr; }
+
     const total = Math.floor(this.elapsed);
     const tStr = `${String(Math.floor(total / 60)).padStart(2, '0')}:${String(total % 60).padStart(2, '0')}`;
     if (tStr !== this.lastTime) { this.timeT.setText(tStr); this.lastTime = tStr; }
@@ -1466,6 +1634,8 @@ export class GameScene extends Phaser.Scene implements CombatHost, AiHost {
     this.updateThreatClock(dtRaw);
 
     this.updatePlayer(dt);
+    this.updateFrenzy(dt);
+    this.updatePearls(dt);
     this.updateBiomeZones(dt);
     this.updateCameraZoom(dtRaw);
     this.updateBubbles(dt);
@@ -1475,6 +1645,7 @@ export class GameScene extends Phaser.Scene implements CombatHost, AiHost {
     this.props.update(dt, this.world, this.p.x, this.p.y);
     this.resolveCollisions();
     this.spawnTick(dtRaw);
+    this.checkGoldenSchool();
     this.checkMilestones();
     this.pumpDraftQueue();
     this.checkApex();
@@ -1646,13 +1817,10 @@ export class GameScene extends Phaser.Scene implements CombatHost, AiHost {
     if (this.dashBuf > 0 && p.dashCd <= 0 && p.stun <= 0) {
       this.dashBuf = 0;
       this.dashChainCount++;
-      this.dashChainWinT = 1.6;
+      this.dashChainWinT = 1.45;
       p.dashT = PLAYER.dashTime * s.dashTimeMul;
-      // R1 冲刺连续疲劳：1.6s 内第 1 次满无敌、第 2 次半程无敌、第 3 次起仅位移无无敌
-      this.dashInvulnT = this.dashChainCount === 1 ? p.dashT : this.dashChainCount === 2 ? p.dashT * 0.52 : 0;
-      if (this.dashChainCount >= 3) {
-        this.fx.pop(p.x, p.y - p.len * 0.62 - 22, '冲刺疲劳 · 无无敌', '#ffa64d', 15);
-      }
+      // 柔和的连冲节奏：吞噬任意鱼即清零疲劳；盲目原地连冲保持温和减幅而非剥夺无敌
+      this.dashInvulnT = this.dashChainCount === 1 ? p.dashT : this.dashChainCount === 2 ? p.dashT * 0.8 : p.dashT * 0.45;
       p.dashCd = this.getEffectiveDashCd();
       p.dashDir = p.facing;
       if (s.currentMastery && this.world.getCurrentForceAt(p.x, p.y).inCurrent) {
@@ -1683,6 +1851,8 @@ export class GameScene extends Phaser.Scene implements CombatHost, AiHost {
     const comboMoveMul = 1 + comboStacks * s.comboMovePerStack;
     const crisisMoveMul = this.isCrisisActive() ? (s.crisisLevel >= 2 ? 1.24 : 1.18) : 1.0;
     const mapMoveMul = mb.globalMoveMul * (this.inIceZone ? 1.16 : 1.0);
+    const frenzyMoveMul = this.frenzyT > 0 ? 1.22 : 1.0;
+    const shiftHasteMoveMul = this.elemShiftHasteT > 0 ? 1.1 : 1.0;
     const rawMaxSpeed =
       PLAYER.baseSpeed *
       (1 - PLAYER.speedLoss * sizeNorm) *
@@ -1692,9 +1862,13 @@ export class GameScene extends Phaser.Scene implements CombatHost, AiHost {
       statusMoveMul *
       mapMoveMul *
       comboMoveMul *
-      crisisMoveMul;
-    // R1 移速软封顶（超过 480 进入递减，硬顶 560 px/s，防止直线平游甩开全部敌弹）
-    const maxSpeed = rawMaxSpeed <= 480 ? rawMaxSpeed : Math.min(560, 480 + (rawMaxSpeed - 480) * 0.32);
+      crisisMoveMul *
+      frenzyMoveMul *
+      shiftHasteMoveMul;
+    // 温和移速上限：狂食暴走态允许短暂突破常规速度天花板
+    const softCap = this.frenzyT > 0 ? 560 : 500;
+    const hardCap = this.frenzyT > 0 ? 640 : 580;
+    const maxSpeed = rawMaxSpeed <= softCap ? rawMaxSpeed : Math.min(hardCap, softCap + (rawMaxSpeed - softCap) * 0.38);
 
     if (p.dashT > 0) {
       const ds = PLAYER.dashSpeed * s.dashSpeedMul * mb.dashSpeedMul * (p.currentBuffT > 0 ? 1.12 : 1.0) * this.status.getDashSpeedMul();
@@ -1705,8 +1879,8 @@ export class GameScene extends Phaser.Scene implements CombatHost, AiHost {
         // 冲刺残影：每 30ms 留下一层元素色发光剪影（对象池）
         this.dashTrailT = 0.03;
         const ps = this.playerSpr;
-        const tint = ELEMENT_META[p.element].tint;
-        this.fx.ghost('fish-player', p.x, p.y, ps.scaleX, ps.scaleY, ps.rotation, ps.flipX, tint, 0.66, 0.28, DEPTH.player - 0.6);
+        const tint = this.frenzyT > 0 ? 0xffe066 : ELEMENT_META[p.element].tint;
+        this.fx.ghost(this.species.tex, p.x, p.y, ps.scaleX, ps.scaleY, ps.rotation, ps.flipX, tint, 0.66, 0.28, DEPTH.player - 0.6);
         this.fx.burst(p.x, p.y, 1, tint, { speed: 40, life: 0.3, size: 0.24 });
         // 极寒冰渊：冲刺尾流冰雾减速贴近追兵
         if (this.stageCfg.biomeId === 'glacial') {
@@ -1778,9 +1952,10 @@ export class GameScene extends Phaser.Scene implements CombatHost, AiHost {
       p.len = p.targetLen;
     }
     const bountyHp = s.eliteBountyActive ? this.eliteBountyStacks * 6 : 0;
+    const moltHp = this.moltStage * 12;
     p.maxHp = Math.max(
       60,
-      (PLAYER.hpBase + (p.targetLen - PLAYER.startLen) * PLAYER.hpPerLen + s.maxHpFlat + bountyHp) * s.maxHpMul,
+      (PLAYER.hpBase + (p.targetLen - PLAYER.startLen) * PLAYER.hpPerLen + s.maxHpFlat + bountyHp + moltHp) * s.maxHpMul,
     );
     p.hp = Math.min(p.hp, p.maxHp);
 
@@ -1792,7 +1967,7 @@ export class GameScene extends Phaser.Scene implements CombatHost, AiHost {
     spr.setPosition(p.x, p.y);
     const viewFacing = p.dashT > 0 ? p.dashDir : p.facing;
     faceAngle(spr, viewFacing + Math.sin(this.elapsed * 9) * 0.02);
-    const base = p.len / TEX_LEN['fish-player'];
+    const base = p.len / (TEX_LEN[this.species.tex] || TEX_LEN['fish-player']);
     const dashBoost = p.dashT > 0 ? 1.1 : 1;
     // 挤压拉伸弹簧（受击/开火后坐）+ 吞噬张口膨胀弹跳 + 游动微幅摆尾
     this.pSquashT += dt;
@@ -1853,6 +2028,248 @@ export class GameScene extends Phaser.Scene implements CombatHost, AiHost {
 
     const targetInkAlpha = this.status.inkBlindT > 0 ? Math.min(0.86, 0.45 + this.status.inkBlindT * 0.25) : 0;
     this.inkVigSpr.setAlpha(Phaser.Math.Linear(this.inkVigSpr.alpha, targetInkAlpha, Math.min(1, dt * 6)));
+  }
+
+  private notifyMilestone(def: MilestoneDef | null) {
+    if (!def) return;
+    sfx.milestoneUnlock();
+    this.showBanner(`🏆 成就达成：${def.name}（永久珍珠 +${def.reward}◉）`, '#ffe47a', 2600, 196);
+    this.fx.ring(this.p.x, this.p.y, this.p.len * 0.4, this.p.len * 2.6, 0xffe066, 520);
+  }
+
+  private rollStageBounty(stageNum: number): StageBounty {
+    const pool: StageBounty[] = [
+      { kind: 'special_fish', label: '吞噬 1 条特殊生态鱼', target: 1, progress: 0, done: false, rewardPearls: 22 + stageNum * 4 },
+      { kind: 'chests', label: '破开 2 个珍珠宝箱', target: 2, progress: 0, done: false, rewardPearls: 24 + stageNum * 4 },
+      { kind: 'combo8', label: '达成 ×8 连续吞噬', target: 8, progress: 0, done: false, rewardPearls: 22 + stageNum * 4 },
+      { kind: 'elites', label: '吞噬 2 条精英词缀鱼', target: 2, progress: 0, done: false, rewardPearls: 26 + stageNum * 5 },
+      { kind: 'shrine', label: '通关深海挑战祭坛', target: 1, progress: 0, done: false, rewardPearls: 30 + stageNum * 5 },
+    ];
+    return pool[Math.floor(Math.random() * pool.length)];
+  }
+
+  private advanceBounty(delta = 1, absolute = false) {
+    const b = this.stageBounty;
+    if (!b || b.done) return;
+    b.progress = absolute ? Math.min(b.target, Math.max(b.progress, delta)) : Math.min(b.target, b.progress + delta);
+    if (b.progress >= b.target) {
+      b.done = true;
+      const reward = Math.round(b.rewardPearls * meta.getPearlGainMul());
+      this.spawnPearls(this.p.x, this.p.y, reward, 8);
+      this.build.addUtilCharges(1, 0);
+      this.p.hp = Math.min(this.p.maxHp, this.p.hp + this.p.maxHp * 0.16);
+      this.addFrenzyCharge(35);
+      sfx.milestoneUnlock();
+      this.showBanner(`★ 悬赏达成：${b.label}（+${reward}◉ · 重抽+1）`, '#9dffb0', 2200, 214);
+    }
+  }
+
+  private checkGoldenSchool() {
+    if (this.goldenSchoolTriggered || this.bossActive || this.over) return;
+    if (this.p.len < 185) return;
+    this.goldenSchoolTriggered = true;
+    const ang = Math.random() * Math.PI * 2;
+    const cx = Phaser.Math.Clamp(this.p.x + Math.cos(ang) * 440, ARENA.x0 + 180, ARENA.x1 - 180);
+    const cy = Phaser.Math.Clamp(this.p.y + Math.sin(ang) * 320, ARENA.y0 + 180, ARENA.y1 - 180);
+    for (let i = 0; i < 7; i++) {
+      const a = (i / 7) * Math.PI * 2;
+      const sx = Phaser.Math.Clamp(cx + Math.cos(a) * 85, ARENA.x0 + 90, ARENA.x1 - 90);
+      const sy = Phaser.Math.Clamp(cy + Math.sin(a) * 85, ARENA.y0 + 90, ARENA.y1 - 90);
+      this.spawnAt('prey', { x: sx, y: sy }, ELEMENTS[i % 3], false);
+    }
+    this.spawnAt('koi', { x: cx, y: cy }, randomElement(), false);
+    sfx.specialEat();
+    this.fx.ring(cx, cy, 30, 260, 0xffe066, 560);
+    this.showBanner('★ 黄金鱼潮涌现 · 追踪锦鲤与鱼群触发狂食暴走！', '#ffe47a', 2100, 224);
+  }
+
+  private addFrenzyCharge(amount: number) {
+    if (amount <= 0) return;
+    this.frenzyIdleT = 0;
+    const scaled = amount * meta.getFrenzyGainMul();
+    if (this.frenzyT > 0) {
+      // 暴走期间吃大鱼延长暴走时间（每次暴走最多延 3.0s）
+      if (amount >= 26 && this.frenzyExtUsed < 3.0) {
+        const ext = Math.min(0.8, 3.0 - this.frenzyExtUsed);
+        this.frenzyT = Math.min(this.frenzyMaxT + 1.5, this.frenzyT + ext);
+        this.frenzyExtUsed += ext;
+        this.fx.pop(this.p.x, this.p.y - this.p.len * 0.72 - 36, `🔥 暴走续时 +${ext.toFixed(1)}s`, '#ffe47a', 16);
+      }
+      return;
+    }
+    this.frenzyCharge = Math.min(100, this.frenzyCharge + scaled);
+    if (this.frenzyCharge >= 100) {
+      this.activateFrenzy();
+    }
+  }
+
+  private activateFrenzy() {
+    this.frenzyCharge = 0;
+    this.frenzyMaxT = meta.getFrenzyDurationSec();
+    this.frenzyT = this.frenzyMaxT;
+    this.frenzyExtUsed = 0;
+    this.frenzyTriggers++;
+    this.p.dashCd = 0;
+    this.dashChainCount = 0;
+    sfx.frenzyStart();
+    this.shakeCamera(240, 0.008);
+    this.fx.ring(this.p.x, this.p.y, this.p.len * 0.35, this.p.len * 2.8, 0xffe066, 520);
+    this.fx.burst(this.p.x, this.p.y, 20, 0xffe47a, { speed: 290, life: 0.55, size: 0.32, blend: true });
+    this.showBanner('🔥 狂食暴走！越级吞噬 +15% · 磁吸猎物 · 双倍珍珠！', '#ffe47a', 1900, 210);
+    if (this.frenzyTriggers >= 2) {
+      this.notifyMilestone(meta.unlockMilestone('frenzy_master'));
+    }
+  }
+
+  private updateFrenzy(dt: number) {
+    if (this.elemShiftHasteT > 0) this.elemShiftHasteT = Math.max(0, this.elemShiftHasteT - dt);
+    if (this.pearlPitchT > 0) {
+      this.pearlPitchT = Math.max(0, this.pearlPitchT - dt);
+      if (this.pearlPitchT <= 0) this.pearlChain = 0;
+    }
+
+    if (this.frenzyT > 0) {
+      this.frenzyT = Math.max(0, this.frenzyT - dt);
+      const p = this.p;
+      // 狂食暴走金环光晕 + 磁吸可吞噬猎物
+      this.frenzyRingSpr
+        .setVisible(true)
+        .setPosition(p.x, p.y)
+        .setScale((p.len * 1.05 + 34) / 110)
+        .setRotation(this.elapsed * 2.4)
+        .setAlpha(0.55 + 0.22 * Math.sin(this.elapsed * 12));
+
+      const pullR = 240 * meta.getFrenzyPullMul();
+      const pullR2 = pullR * pullR;
+      for (const f of this.fish) {
+        if (f.dead || f.kind === 'boss' || !this.isDevourable(f)) continue;
+        const dx = p.x - f.spr.x;
+        const dy = p.y - f.spr.y;
+        const d2 = dx * dx + dy * dy;
+        if (d2 > 25 && d2 <= pullR2) {
+          const d = Math.sqrt(d2);
+          const pull = 360 * (1 - d / pullR) + 140;
+          f.spr.x += (dx / d) * pull * dt;
+          f.spr.y += (dy / d) * pull * dt;
+        }
+      }
+    } else {
+      this.frenzyRingSpr.setVisible(false);
+      if (this.frenzyCharge > 0) {
+        this.frenzyIdleT += dt;
+        if (this.frenzyIdleT > 4.5) {
+          this.frenzyCharge = Math.max(0, this.frenzyCharge - 7.5 * dt);
+        }
+      }
+    }
+  }
+
+  private spawnPearls(x: number, y: number, totalValue: number, orbCount?: number) {
+    if (totalValue <= 0) return;
+    const portalMul = this.activePortalBonus === 'double_pearls' ? 1.65 : 1.0;
+    const frenzyMul = this.frenzyT > 0 ? 1.8 : 1.0;
+    const finalTotal = Math.max(1, Math.round(totalValue * meta.getPearlGainMul() * portalMul * frenzyMul));
+    const count = Math.min(12, Math.max(1, orbCount ?? Math.min(8, Math.ceil(finalTotal / 4))));
+    const perOrb = Math.max(1, Math.floor(finalTotal / count));
+    let remainder = finalTotal - perOrb * count;
+
+    for (let i = 0; i < count; i++) {
+      const orb = this.freePearls.pop();
+      if (!orb) {
+        // 池满直接入账，绝不丢失玩家收益
+        const rest = perOrb + (remainder > 0 ? 1 : 0);
+        if (remainder > 0) remainder--;
+        this.runPearls += rest;
+        this.totalRunPearls += rest;
+        continue;
+      }
+      const val = perOrb + (remainder > 0 ? 1 : 0);
+      if (remainder > 0) remainder--;
+      const ang = Math.random() * Math.PI * 2;
+      const spd = Phaser.Math.FloatBetween(110, 250);
+      orb.active = true;
+      orb.x = x;
+      orb.y = y;
+      orb.vx = Math.cos(ang) * spd;
+      orb.vy = Math.sin(ang) * spd;
+      orb.value = val;
+      orb.life = 22;
+      orb.phase = Math.random() * 6.28;
+      const sc = val >= 6 ? 0.96 : val >= 3 ? 0.82 : 0.68;
+      orb.img.setPosition(x, y).setScale(sc).setAlpha(1).setVisible(true);
+      this.pearls.push(orb);
+    }
+  }
+
+  private clearPearls() {
+    for (let i = this.pearls.length - 1; i >= 0; i--) {
+      const o = this.pearls[i];
+      o.active = false;
+      o.img.setVisible(false);
+      this.freePearls.push(o);
+    }
+    this.pearls.length = 0;
+  }
+
+  private updatePearls(dt: number) {
+    const p = this.p;
+    const magnetR =
+      (195 + (this.frenzyT > 0 ? 140 : 0) + (p.dashT > 0 ? 95 : 0)) * meta.getPearlMagnetMul();
+    const magnetR2 = magnetR * magnetR;
+    const pickR = p.len * PLAYER.radiusFactor + 26;
+    const pickR2 = pickR * pickR;
+
+    for (let i = this.pearls.length - 1; i >= 0; i--) {
+      const o = this.pearls[i];
+      o.life -= dt;
+      const dx = p.x - o.x;
+      const dy = p.y - o.y;
+      const d2 = dx * dx + dy * dy;
+
+      if (d2 <= pickR2) {
+        this.runPearls += o.value;
+        this.totalRunPearls += o.value;
+        this.pearlChain = Math.min(10, this.pearlChain + 1);
+        this.pearlPitchT = 0.7;
+        sfx.pearlPickup(1 + this.pearlChain * 0.06);
+        this.fx.burst(o.x, o.y, 3, 0xffe47a, { speed: 110, life: 0.24, size: 0.16, blend: true });
+        if (o.value >= 5) {
+          this.fx.pop(o.x, o.y - 16, `+${o.value} ◉`, '#ffe47a', 15);
+        }
+        o.active = false;
+        o.img.setVisible(false);
+        this.freePearls.push(o);
+        const last = this.pearls.length - 1;
+        if (i !== last) this.pearls[i] = this.pearls[last];
+        this.pearls.pop();
+        continue;
+      }
+
+      if (o.life <= 0) {
+        o.active = false;
+        o.img.setVisible(false);
+        this.freePearls.push(o);
+        const last = this.pearls.length - 1;
+        if (i !== last) this.pearls[i] = this.pearls[last];
+        this.pearls.pop();
+        continue;
+      }
+
+      if (d2 <= magnetR2) {
+        const d = Math.sqrt(d2) || 1;
+        const pullSpd = 640 + (1 - d / magnetR) * 420;
+        o.vx += ((dx / d) * pullSpd - o.vx) * Math.min(1, dt * 11);
+        o.vy += ((dy / d) * pullSpd - o.vy) * Math.min(1, dt * 11);
+      } else {
+        o.vx *= Math.max(0, 1 - 3.6 * dt);
+        o.vy *= Math.max(0, 1 - 3.6 * dt);
+      }
+      o.x = Phaser.Math.Clamp(o.x + o.vx * dt, ARENA.x0 + 36, ARENA.x1 - 36);
+      o.y = Phaser.Math.Clamp(o.y + o.vy * dt, ARENA.y0 + 36, ARENA.y1 - 36);
+      const bob = Math.sin(this.elapsed * 5 + o.phase) * 3.5;
+      o.img.setPosition(o.x, o.y + bob);
+      o.img.setAlpha(o.life < 3 ? 0.35 + 0.55 * Math.abs(Math.sin(this.elapsed * 12)) : 1);
+    }
   }
 
   private updateBiomeZones(dt: number) {
@@ -1945,6 +2362,8 @@ export class GameScene extends Phaser.Scene implements CombatHost, AiHost {
     const dualCdMul = dualSpecialActive ? 1 / (1 + s.dualSpecialBonus) : 1;
     const dualShrinkMul = dualSpecialActive ? 1 + s.dualSpecialBonus : 1;
     const bountyShrinkMul = s.eliteBountyActive ? 1 + this.eliteBountyStacks * 0.03 : 1;
+    const frenzyCdMul = this.frenzyT > 0 ? 0.78 : 1;
+    const shiftCdMul = this.elemShiftHasteT > 0 ? 0.84 : 1;
     const doomActive = s.duoDoomBeam && (crisisActive || this.status.hasAnyHostileDebuff());
 
     const isMegaCharge = s.chargeShotSec > 0 && this.sinceFireT >= s.chargeShotSec;
@@ -1957,7 +2376,7 @@ export class GameScene extends Phaser.Scene implements CombatHost, AiHost {
     }
 
     p.bubbleCd = Math.max(
-      0.065,
+      0.06,
       BUBBLE.cd *
         s.bubbleCdMul *
         mb.globalCdMul *
@@ -1967,7 +2386,9 @@ export class GameScene extends Phaser.Scene implements CombatHost, AiHost {
         comboFireMul *
         crisisCdMul *
         reefFireMul *
-        dualCdMul,
+        dualCdMul *
+        frenzyCdMul *
+        shiftCdMul,
     );
 
     const count = Math.max(1, s.bubbleCount + (surgeActive ? 2 : 0) + this.status.getExtraBubbleCount());
@@ -2869,14 +3290,14 @@ export class GameScene extends Phaser.Scene implements CombatHost, AiHost {
   // ---------------------------------------------------------------- 判定与碰撞
 
   calcBossMaxHp(): number {
-    // 全面升级血量池（试炼 1→5 关：3800 → 6400 → 10200 → 15200 → 21500，无尽继续非线性增长）
-    const baseTable = [3800, 6400, 10200, 15200, 21500];
+    // 爽快流畅的 1→5 关霸主血量曲线（拒绝第 1 关海绵拉锯，无尽模式平稳递增）
+    const baseTable = [1950, 3200, 4800, 6800, 9200];
     const idx = Math.max(0, this.stageNum - 1);
     const base =
       idx < baseTable.length
         ? baseTable[idx]
-        : Math.round(21500 + (idx - 4) * 7600 + (idx - 4) * (idx - 4) * 1400);
-    const diffMul = this.difficulty.id === 'abyss' ? 1.32 : this.difficulty.id === 'normal' ? 0.82 : 1.0;
+        : Math.round(9200 + (idx - 4) * 3400 + (idx - 4) * (idx - 4) * 650);
+    const diffMul = this.difficulty.id === 'abyss' ? 1.28 : this.difficulty.id === 'normal' ? 0.82 : 1.0;
     return Math.round(base * diffMul);
   }
 
@@ -2960,49 +3381,17 @@ export class GameScene extends Phaser.Scene implements CombatHost, AiHost {
     let dmg = rawDmg;
     if (f.exposedT > 0) dmg *= 1.35;
     if (isBubble) {
-      const chainScale = [1.0, 0.65, 0.45, 0.32, 0.24][Math.min(f.bossHitChain, 4)];
+      // 温和散射系数与更宽松单发上限，让成型肉鸽构筑真正体验到高伤爽感
+      const chainScale = [1.0, 0.78, 0.62, 0.5, 0.42][Math.min(f.bossHitChain, 4)];
       dmg *= chainScale;
       f.bossHitChain = Math.min(8, f.bossHitChain + 1);
-      f.bossHitWinT = 0.085;
-      const hitCapFrac = Math.max(0.0115, 0.0135 - (this.stageNum - 1) * 0.0005);
+      f.bossHitWinT = 0.075;
+      const hitCapFrac = Math.max(0.02, 0.026 - (this.stageNum - 1) * 0.0012);
       dmg = Math.min(dmg, f.bossMaxHp * hitCapFrac);
     }
     const prev = f.bossHp;
     f.bossHp = Math.max(weakHp, f.bossHp - dmg);
     const dealt = prev - f.bossHp;
-
-    // 4) 2.5s 爆发熔断无敌：防止后期 66 卡池 3 秒瞬秒霸主
-    if (dealt > 0 && f.bossHp > weakHp + 1) {
-      if (f.burstWinT <= 0) {
-        f.burstWinT = 2.5;
-        f.burstDmgAccum = dealt;
-      } else {
-        f.burstDmgAccum += dealt;
-      }
-      const gateFrac = [0.22, 0.22, 0.2, 0.2, 0.18][Math.min(4, Math.max(0, this.stageNum - 1))];
-      if (f.burstGateCd <= 0 && f.burstDmgAccum >= f.bossMaxHp * gateFrac) {
-        f.burstDmgAccum = 0;
-        f.burstWinT = 0;
-        f.burstGateCd = 9.0;
-        f.bossInvulnT = Math.max(f.bossInvulnT, 2.0);
-        // 清场脉冲震碎周围 360px 玩家水泡
-        for (let bi = this.bubbles.length - 1; bi >= 0; bi--) {
-          const bb = this.bubbles[bi];
-          if (Math.hypot(bb.img.x - f.spr.x, bb.img.y - f.spr.y) <= 360) {
-            this.releaseBubbleAt(bi);
-          }
-        }
-        const pd = Math.hypot(this.p.x - f.spr.x, this.p.y - f.spr.y);
-        if (pd < 340) {
-          const pa = Math.atan2(this.p.y - f.spr.y, this.p.x - f.spr.x);
-          this.pullPlayer(Math.cos(pa) * 210, Math.sin(pa) * 210);
-        }
-        sfx.boss();
-        this.shakeCamera(260, 0.009);
-        this.fx.ring(f.spr.x, f.spr.y, f.radius * 0.5, 360, 0xffe888, 520);
-        this.fx.pop(f.spr.x, f.spr.y - f.radius - 36, '⛨ 爆发熔断 · 2.0s 绝对无敌！', '#fff0a8', 20);
-      }
-    }
 
     const hpFrac = Phaser.Math.Clamp((f.bossHp - weakHp) / Math.max(1, f.bossMaxHp - weakHp), 0, 1);
     f.len = Math.round(f.spawnLen * (0.68 + 0.32 * hpFrac));
@@ -3011,7 +3400,8 @@ export class GameScene extends Phaser.Scene implements CombatHost, AiHost {
   }
 
   getEffectiveDevourRatio(f: Fish): number {
-    const base = this.stats.devourRatio + this.status.getDevourRatioBonus();
+    const frenzyBonus = this.frenzyT > 0 ? 0.15 : 0;
+    const base = this.stats.devourRatio + this.status.getDevourRatioBonus() + frenzyBonus;
     return doesCounter(this.p.element, f.element)
       ? base + this.stats.counterDevourBonus
       : base;
@@ -3124,8 +3514,8 @@ export class GameScene extends Phaser.Scene implements CombatHost, AiHost {
             this.shrinkFish(f, b.img.x, b.img.y, b.shrinkMul, countered);
             if (b.knockback > 0) this.knockbackFish(f, bAngle, b.knockback);
             const mb = this.stageCfg.mapBuff;
-            if (mb.innateAcidRate > 0) {
-              this.applyAcid(f, 2.0, mb.innateAcidRate);
+            if (mb.innateAcidRate > 0 || this.species.innateAcid) {
+              this.applyAcid(f, 2.0, Math.max(mb.innateAcidRate, this.species.innateAcid ? 0.028 : 0));
             }
             if (countered && mb.counterSlowSec > 0) {
               this.applyFishSlow(f, mb.counterSlowSec, 0.7);
@@ -3355,6 +3745,8 @@ export class GameScene extends Phaser.Scene implements CombatHost, AiHost {
   private onChestOpened(c: PearlChest) {
     sfx.chestOpen();
     this.score += 600;
+    this.spawnPearls(c.x, c.y, 10 + this.stageNum * 2, 5);
+    if (this.stageBounty?.kind === 'chests') this.advanceBounty(1);
     this.shakeCamera(180, 0.007);
     this.fx.ring(c.x, c.y, 24, 210, 0xffd84d, 480);
     this.fx.burst(c.x, c.y, 22, 0xffe27a, { speed: 260, life: 0.65, size: 0.3, blend: true });
@@ -3473,6 +3865,10 @@ export class GameScene extends Phaser.Scene implements CombatHost, AiHost {
     sh.state = 'cleared';
     sfx.chestOpen();
     this.score += 1200;
+    this.spawnPearls(this.p.x, this.p.y, 18 + this.stageNum * 4, 7);
+    this.addFrenzyCharge(55);
+    if (this.stageBounty?.kind === 'shrine') this.advanceBounty(1);
+    this.notifyMilestone(meta.unlockMilestone('shrine_clear'));
     this.p.hp = this.p.maxHp;
     this.shakeCamera(360, 0.01);
     this.fx.ring(this.p.x, this.p.y, 24, 380, 0xffd86b, 680);
@@ -3680,6 +4076,12 @@ export class GameScene extends Phaser.Scene implements CombatHost, AiHost {
     const mb = this.stageCfg.mapBuff;
     this.starveTimer = 0;
     this.pressureActive = false;
+    // 吞噬即重置冲刺连续疲劳，奖励主动进攻而非被动逃跑！
+    this.dashChainCount = 0;
+    this.dashChainWinT = 0;
+    if (this.species.dashEatFullRefund && p.dashT > 0) {
+      this.refundDashCd(1.0);
+    }
 
     const isElite = Boolean(f.affix || f.secondAffix);
     const wasEmpowered = f.empoweredT > 0;
@@ -3689,7 +4091,8 @@ export class GameScene extends Phaser.Scene implements CombatHost, AiHost {
       this.fx.pop(p.x, p.y - p.len * 0.7 - 54, '👑 吞噬狂化鱼 · 冲刺 +40%', '#ffe07a', 17);
     }
     const comboMapMul = this.combo >= 3 ? mb.comboBonusMul : 1.0;
-    const gain = (GROWTH.lin * f.len + GROWTH.quad * f.len * f.len) * s.growthMul * mb.growthMul * comboMapMul * this.status.getGrowthMul() * eliteMul;
+    const frenzyGrowthMul = this.frenzyT > 0 ? 1.45 : 1.0;
+    const gain = (GROWTH.lin * f.len + GROWTH.quad * f.len * f.len) * s.growthMul * mb.growthMul * comboMapMul * frenzyGrowthMul * this.status.getGrowthMul() * eliteMul;
     p.targetLen = Math.min(PLAYER.maxLen, p.targetLen + gain);
     const baseHeal = f.kind === 'prey' ? 2 + f.len * 0.055 : 3 + f.len * 0.09;
     let heal =
@@ -3757,11 +4160,41 @@ export class GameScene extends Phaser.Scene implements CombatHost, AiHost {
     );
     this.score += pts;
     this.eaten++;
+    if (isElite) {
+      this.elitesEaten++;
+      if (this.stageBounty?.kind === 'elites') this.advanceBounty(1);
+    }
+    if (this.eaten >= 20) {
+      this.notifyMilestone(meta.unlockMilestone('first_feast'));
+    }
+
+    // 充能「狂食暴走」+ 爆出可磁吸拾取的深海珍珠
+    const isBossEat = f.kind === 'boss' && !f.isMirage;
+    const frenzyGain = isBossEat ? 50 : isElite || isSpecialFish(f.kind) || big ? 38 : f.kind === 'silver' ? 24 : 14;
+    this.addFrenzyCharge(frenzyGain);
+    const pearlBase =
+      isBossEat
+        ? 30 + this.stageNum * 8
+        : f.kind === 'koi'
+          ? 14
+          : isSpecialFish(f.kind)
+            ? 7
+            : f.kind === 'giant'
+              ? 8
+              : big
+                ? 5
+                : f.kind === 'silver'
+                  ? 3
+                  : 1;
+    this.spawnPearls(f.spr.x, f.spr.y, pearlBase + (isElite ? 5 : 0));
 
     const switchedElement = f.element !== p.element;
     if (switchedElement) {
       p.element = f.element;
       p.elemFlashT = 0.24;
+      if (this.species.elemShiftHasteSec) {
+        this.elemShiftHasteT = Math.max(this.elemShiftHasteT, this.species.elemShiftHasteSec);
+      }
       const em = ELEMENT_META[p.element];
       this.playerElemSpr.setTexture(em.tex);
       this.fx.ring(p.x, p.y, p.len * 0.35, p.len * 1.35, em.tint, 380);
@@ -3795,12 +4228,15 @@ export class GameScene extends Phaser.Scene implements CombatHost, AiHost {
 
     // S3 特殊生态鱼吞噬结算：短暂正向 Buff + 短暂负面 Debuff（吃地图增益与深海饕餮胃词条）
     if (isSpecialFish(f.kind)) {
+      const portalSpMul = this.activePortalBonus === 'special_surge' ? 1.25 : 1.0;
       const spRes = applySpecialFishEffect(f.kind, this.status, {
         wasEverPuffed: f.everPuffed,
-        buffDurMul: mb.specialBuffDurMul * s.specialBuffDurMul,
+        buffDurMul: mb.specialBuffDurMul * s.specialBuffDurMul * portalSpMul,
         debuffDurMul: s.specialDebuffDurMul,
         eelDoubleBonus: mb.eelDoubleBonus,
       });
+      this.notifyMilestone(meta.recordSpecialFish(f.kind));
+      if (this.stageBounty?.kind === 'special_fish') this.advanceBounty(1);
       const totalHealRatio = spRes.bonusHealRatio + mb.specialBonusHeal;
       if (totalHealRatio > 0) {
         p.hp = Math.min(p.maxHp, p.hp + p.maxHp * totalHealRatio * this.stageCfg.abyssalHealMul);
@@ -3833,21 +4269,23 @@ export class GameScene extends Phaser.Scene implements CombatHost, AiHost {
     }
 
     if (isBoss) {
+      this.bossesDevoured++;
+      this.notifyMilestone(meta.recordBossDevoured(this.stageCfg.bossName));
       const survivors = this.bosses.filter((b) => !b.dead && !b.isMirage);
       if (survivors.length === 0) {
         this.onStageBossDevoured();
       } else {
-        // 殉爆孤王：吞掉一只双生霸主后，另一只吸收残魂触发 1.8s 无敌 + 回血 15% + 进化 Lv+1 + 永久狂暴
+        // 殉爆孤王：吞掉一只双生霸主后，另一只吸收残魂触发 1.1s 蜕变 + 回血 10% + 狂暴
         const sole = survivors[0];
         sole.loneKingEnraged = true;
-        sole.bossInvulnT = Math.max(sole.bossInvulnT, 1.8);
-        sole.superArmorT = Math.max(sole.superArmorT, 10.0);
-        this.healBossHp(sole, sole.bossMaxHp * 0.15);
-        this.grantBossEvolutionExp(sole, 2);
+        sole.bossInvulnT = Math.max(sole.bossInvulnT, 1.1);
+        sole.superArmorT = Math.max(sole.superArmorT, 7.0);
+        this.healBossHp(sole, sole.bossMaxHp * 0.1);
+        this.grantBossEvolutionExp(sole, 1);
         sfx.boss();
         this.shakeCamera(420, 0.012);
         this.fx.ring(sole.spr.x, sole.spr.y, sole.radius * 0.5, sole.radius * 4.2, 0xff5242, 680);
-        this.showBanner(`${this.stageCfg.bossName}·殉爆孤王！1.8s无敌 + 狂暴进化！`, '#ff8852', 2400, 560);
+        this.showBanner(`${this.stageCfg.bossName}·殉爆孤王！狂暴进化！`, '#ff8852', 2200, 560);
       }
     }
   }
@@ -4069,12 +4507,20 @@ export class GameScene extends Phaser.Scene implements CombatHost, AiHost {
     }
   }
 
+  private decorateDraftChoices(raw: { def: import('../cards/types').BuffDef; nextStack: number }[]): DraftChoice[] {
+    return raw.map((c) => {
+      const hints = this.build.getCardHints(c.def);
+      return { ...c, duoHint: hints.duoHint, synergyHint: hints.synergyHint };
+    });
+  }
+
   private pumpDraftQueue() {
     if (this.over || this.overlay.isOpen || this.pendingDrafts.length === 0) return;
     const next = this.pendingDrafts.shift()!;
-    const choices = this.build.rollChoices(3, { stageNum: this.stageNum });
+    const choices = this.decorateDraftChoices(this.build.rollChoices(3, { stageNum: this.stageNum }));
     if (choices.length === 0) return;
     this.dashBuf = 0;
+    const pearlRerollCost = 12;
     this.overlay.showDraftModal({
       kicker: next.kicker,
       title: next.title,
@@ -4084,27 +4530,207 @@ export class GameScene extends Phaser.Scene implements CombatHost, AiHost {
       synergies: this.build.getActiveSynergies(),
       rerollsLeft: this.build.rerollsLeft,
       banishesLeft: this.build.banishesLeft,
-      onReroll: (currentIds) => {
-        if (!this.build.consumeReroll()) return null;
-        const fresh = this.build.rollChoices(3, { stageNum: this.stageNum, excludeIds: currentIds });
-        return { choices: fresh.length > 0 ? fresh : this.build.rollChoices(3, { stageNum: this.stageNum }), rerollsLeft: this.build.rerollsLeft };
+      runPearls: this.runPearls,
+      pearlRerollCost,
+      onReroll: (currentIds, paidWithPearls) => {
+        if (paidWithPearls) {
+          if (this.runPearls < pearlRerollCost) return null;
+          this.runPearls -= pearlRerollCost;
+        } else if (!this.build.consumeReroll()) {
+          return null;
+        }
+        const freshRaw = this.build.rollChoices(3, { stageNum: this.stageNum, excludeIds: currentIds });
+        const finalRaw = freshRaw.length > 0 ? freshRaw : this.build.rollChoices(3, { stageNum: this.stageNum });
+        return {
+          choices: this.decorateDraftChoices(finalRaw),
+          rerollsLeft: this.build.rerollsLeft,
+          runPearls: this.runPearls,
+        };
       },
       onBanish: (buffId, currentIds) => {
         if (!this.build.banishCard(buffId)) return null;
-        const rep = this.build.rollChoices(1, { stageNum: this.stageNum, excludeIds: [...currentIds, buffId] })[0] ?? null;
-        return { replacement: rep, banishesLeft: this.build.banishesLeft };
+        const repRaw = this.build.rollChoices(1, { stageNum: this.stageNum, excludeIds: [...currentIds, buffId] })[0] ?? null;
+        return {
+          replacement: repRaw ? this.decorateDraftChoices([repRaw])[0] : null,
+          banishesLeft: this.build.banishesLeft,
+        };
       },
       onPick: (buffId) => {
         const nextLv = this.build.addBuff(buffId);
         this.applyPickedCardSideEffects(buffId, nextLv);
         this.lastElem = null;
         this.overlay.updateBuildTray(this.build.getActiveList(), true);
-        const def = this.build.getActiveList().find((e) => e.def.id === buffId)?.def;
+        const def = BUFF_MAP[buffId];
         if (def) {
+          if (def.rarity === 'duo') {
+            this.notifyMilestone(meta.recordDuoUnlocked(def.id));
+          }
           this.fx.ring(this.p.x, this.p.y, this.p.len * 0.3, this.p.len * 1.9, 0x7ef2ff, 460);
           this.fx.pop(this.p.x, this.p.y - this.p.len * 0.65, `获得：${def.name} Lv.${nextLv}`, def.accent, 22);
         }
       },
+    });
+  }
+
+  private buildMarketOffers(boughtSet: Set<MarketItemId>): MarketOffer[] {
+    const hasCurse = this.build.getOwnedCurses().length > 0;
+    const hasUpgradable = this.build.getActiveList().some((e) => e.stacks < e.def.maxStack);
+    const offers: MarketOffer[] = [
+      {
+        id: 'upgrade_card',
+        icon: '⬆',
+        name: '基因升阶',
+        desc: '随机将 1 张已持有词条升 1 级（已全满则赠 1 张新词条）',
+        cost: 32,
+        bought: boughtSet.has('upgrade_card'),
+        disabledReason: !hasUpgradable && this.build.rollChoices(1, { stageNum: this.stageNum + 1 }).length === 0 ? '全部满级' : undefined,
+      },
+      {
+        id: 'shield_heal',
+        icon: '🛡',
+        name: '深海护膜',
+        desc: '下关开局自带 +42 护盾与满生命进入海域',
+        cost: 18,
+        bought: boughtSet.has('shield_heal'),
+      },
+      {
+        id: 'dice_pack',
+        icon: '🎲',
+        name: '基因骰组',
+        desc: '立刻获得 +2 重抽次数与 +1 屏蔽次数（本屏可用）',
+        cost: 16,
+        bought: boughtSet.has('dice_pack'),
+      },
+    ];
+    if (hasCurse) {
+      offers.push({
+        id: 'purge_curse',
+        icon: '✨',
+        name: '禁忌净化',
+        desc: '安全移除 1 张已持有的禁忌诅咒卡',
+        cost: 24,
+        bought: boughtSet.has('purge_curse'),
+      });
+    } else {
+      offers.push({
+        id: 'frenzy_tonic',
+        icon: '🔥',
+        name: '狂食试剂',
+        desc: '下关开局自带 65% 狂食能量 + 8s 涡流加速',
+        cost: 22,
+        bought: boughtSet.has('frenzy_tonic'),
+      });
+    }
+    return offers;
+  }
+
+  private openAbyssalRestModal() {
+    if (this.over) return;
+    // 休整前先把场上剩余珍珠全部自动吸入，绝不浪费
+    for (const o of this.pearls) {
+      this.runPearls += o.value;
+      this.totalRunPearls += o.value;
+    }
+    this.clearPearls();
+
+    const nextStageNum = this.stageNum + 1;
+    const routes = rollRouteOptions(nextStageNum, this.visitedBiomes, this.stageCfg.biomeId);
+    const boughtSet = new Set<MarketItemId>();
+    const choices = this.decorateDraftChoices(this.build.rollChoices(3, { stageNum: nextStageNum }));
+
+    this.overlay.showStageRestModal({
+      clearedStage: this.stageCfg,
+      routes,
+      score: this.score,
+      eaten: this.eaten,
+      timeText: this.timeT.text || '00:00',
+      element: this.p.element,
+      runPearls: this.runPearls,
+      moltStage: this.moltStage + 1,
+      choices,
+      owned: this.build.getActiveList(),
+      synergies: this.build.getActiveSynergies(),
+      rerollsLeft: this.build.rerollsLeft,
+      banishesLeft: this.build.banishesLeft,
+      marketOffers: this.buildMarketOffers(boughtSet),
+      onReroll: (currentIds) => {
+        if (!this.build.consumeReroll()) return null;
+        const freshRaw = this.build.rollChoices(3, { stageNum: nextStageNum, excludeIds: currentIds });
+        const finalRaw = freshRaw.length > 0 ? freshRaw : this.build.rollChoices(3, { stageNum: nextStageNum });
+        return { choices: this.decorateDraftChoices(finalRaw), rerollsLeft: this.build.rerollsLeft };
+      },
+      onBanish: (buffId, currentIds) => {
+        if (!this.build.banishCard(buffId)) return null;
+        const repRaw = this.build.rollChoices(1, { stageNum: nextStageNum, excludeIds: [...currentIds, buffId] })[0] ?? null;
+        return {
+          replacement: repRaw ? this.decorateDraftChoices([repRaw])[0] : null,
+          banishesLeft: this.build.banishesLeft,
+        };
+      },
+      onBuyMarket: (itemId) => {
+        const curOffers = this.buildMarketOffers(boughtSet);
+        const offer = curOffers.find((x) => x.id === itemId);
+        if (!offer || offer.bought || this.runPearls < offer.cost) {
+          return {
+            ok: false,
+            message: '珍珠不足',
+            runPearls: this.runPearls,
+            rerollsLeft: this.build.rerollsLeft,
+            banishesLeft: this.build.banishesLeft,
+            owned: this.build.getActiveList(),
+            synergies: this.build.getActiveSynergies(),
+            marketOffers: curOffers,
+          };
+        }
+        this.runPearls -= offer.cost;
+        boughtSet.add(itemId);
+        let message = '购买成功';
+        if (itemId === 'upgrade_card') {
+          const up = this.build.upgradeRandomOwnedCard();
+          if (up) {
+            message = `【${up.def.name}】升至 Lv.${up.newStack}！`;
+          } else {
+            const extra = this.build.rollChoices(1, { stageNum: nextStageNum })[0];
+            if (extra) {
+              this.build.addBuff(extra.def.id);
+              message = `获得新词条【${extra.def.name}】！`;
+            }
+          }
+        } else if (itemId === 'shield_heal') {
+          this.nextStageBonusShield += 42;
+          message = '下关开局 +42 护盾已装配！';
+        } else if (itemId === 'dice_pack') {
+          this.build.addUtilCharges(2, 1);
+          message = '重抽 +2 · 屏蔽 +1 已生效！';
+        } else if (itemId === 'purge_curse') {
+          const purged = this.build.purgeOneCurse();
+          message = purged ? `已净化诅咒【${purged.name}】！` : '无可净化诅咒';
+        } else if (itemId === 'frenzy_tonic') {
+          this.nextStageFrenzyBoost = true;
+          message = '下关开局 65% 狂食能量 + 加速！';
+        }
+        this.overlay.updateBuildTray(this.build.getActiveList(), true);
+        return {
+          ok: true,
+          message,
+          runPearls: this.runPearls,
+          rerollsLeft: this.build.rerollsLeft,
+          banishesLeft: this.build.banishesLeft,
+          owned: this.build.getActiveList(),
+          synergies: this.build.getActiveSynergies(),
+          marketOffers: this.buildMarketOffers(boughtSet),
+        };
+      },
+      onPickBonusBuff: (buffId) => {
+        const nextLv = this.build.addBuff(buffId);
+        this.applyPickedCardSideEffects(buffId, nextLv);
+        const def = BUFF_MAP[buffId];
+        if (def?.rarity === 'duo') this.notifyMilestone(meta.recordDuoUnlocked(def.id));
+        this.lastElem = null;
+        this.overlay.updateBuildTray(this.build.getActiveList(), true);
+      },
+      onContinue: (chosenBiome, chosenBonus) => this.advanceToNextStage(chosenBiome, chosenBonus),
+      onRestart: () => this.scene.restart(),
     });
   }
 
@@ -4122,34 +4748,66 @@ export class GameScene extends Phaser.Scene implements CombatHost, AiHost {
     for (let i = this.hazards.length - 1; i >= 0; i--) this.releaseHazardAt(i);
     this.clearBossStrikes();
 
-    this.time.delayedCall(680, () => {
-      if (this.over) return;
-      const nextCfg = getStageConfig(this.stageNum + 1);
-      this.overlay.showStageRestModal({
-        clearedStage: this.stageCfg,
-        nextStage: nextCfg,
-        score: this.score,
-        eaten: this.eaten,
-        timeText: this.timeT.text || '00:00',
-        element: this.p.element,
-        choices: this.build.rollChoices(3, { stageNum: this.stageNum + 1 }),
-        owned: this.build.getActiveList(),
-        synergies: this.build.getActiveSynergies(),
-        onPickBonusBuff: (buffId) => {
-          const nextLv = this.build.addBuff(buffId);
-          this.applyPickedCardSideEffects(buffId, nextLv);
-          this.lastElem = null;
-          this.overlay.updateBuildTray(this.build.getActiveList(), true);
-        },
-        onContinue: () => this.advanceToNextStage(),
-        onRestart: () => this.scene.restart(),
+    // 第 5 关通关触发「五大海域远征制霸 Victory」，可凯旋结算或继续潜入无尽深渊！
+    if (this.stageNum === 5 && !this.endlessMode) {
+      this.notifyMilestone(meta.unlockMilestone('expedition_win'));
+      this.time.delayedCall(760, () => {
+        if (this.over) return;
+        for (const o of this.pearls) {
+          this.runPearls += o.value;
+          this.totalRunPearls += o.value;
+        }
+        this.clearPearls();
+        this.victorySettled = true;
+        const payout = meta.settleRun({
+          victory: true,
+          stageReached: this.stageNum,
+          bossesDevoured: this.bossesDevoured,
+          eaten: this.eaten,
+          elitesEaten: this.elitesEaten,
+          score: this.score,
+          maxCombo: this.comboBest,
+          runPearlsCollected: this.totalRunPearls,
+          difficultyScoreMul: this.difficulty.scoreMul,
+        });
+        this.overlay.showRunEndModal({
+          victory: true,
+          canEndless: true,
+          stageNum: this.stageNum,
+          stageSubtitle: this.stageCfg.subtitle,
+          species: this.species,
+          score: this.score,
+          eaten: this.eaten,
+          elitesEaten: this.elitesEaten,
+          bossesDevoured: this.bossesDevoured,
+          maxCombo: this.comboBest,
+          timeText: this.timeT.text || '00:00',
+          owned: this.build.getActiveList(),
+          synergies: this.build.getActiveSynergies(),
+          payout,
+          onContinueEndless: () => {
+            this.endlessMode = true;
+            this.openAbyssalRestModal();
+          },
+          onRestart: () => this.scene.restart(),
+          onOpenLab: () => this.scene.start('Menu', { openLab: true }),
+          onMenu: () => this.scene.start('Menu'),
+        });
       });
-    });
+      return;
+    }
+
+    this.time.delayedCall(680, () => this.openAbyssalRestModal());
   }
 
-  advanceToNextStage() {
+  advanceToNextStage(chosenBiome?: BiomeId, chosenBonus?: PortalBonusId) {
     this.stageNum++;
-    this.stageCfg = getStageConfig(this.stageNum);
+    this.moltStage++;
+    this.activePortalBonus = chosenBonus ?? null;
+    this.stageCfg = getStageConfig(this.stageNum, undefined, chosenBiome);
+    if (!this.visitedBiomes.includes(this.stageCfg.biomeId)) {
+      this.visitedBiomes.push(this.stageCfg.biomeId);
+    }
     this.build.refillStageRerolls();
     this.milestoneIdx = 0;
     this.pendingDrafts.length = 0;
@@ -4158,21 +4816,29 @@ export class GameScene extends Phaser.Scene implements CombatHost, AiHost {
     this.boss = null;
     this.won = false;
     this.dashBuf = 0;
+    this.goldenSchoolTriggered = false;
+    this.stageBounty = this.rollStageBounty(this.stageNum);
+    this.lastBountyStr = '';
 
     for (let i = this.fish.length - 1; i >= 0; i--) this.removeFish(this.fish[i]);
     for (let i = this.bubbles.length - 1; i >= 0; i--) this.releaseBubbleAt(i);
     for (let i = this.hazards.length - 1; i >= 0; i--) this.releaseHazardAt(i);
     this.clearBossStrikes();
+    this.clearPearls();
     this.fx.clear();
 
     const s = this.stats;
+    const moltStartLen = Math.min(116, PLAYER.startLen + this.moltStage * 5);
     this.p.x = ARENA_CX;
     this.p.y = ARENA_CY;
     this.p.vx = 0;
     this.p.vy = 0;
-    this.p.len = PLAYER.startLen;
-    this.p.targetLen = PLAYER.startLen;
-    this.p.maxHp = (PLAYER.hpBase + s.maxHpFlat + this.eliteBountyStacks * 6) * s.maxHpMul;
+    this.p.len = moltStartLen;
+    this.p.targetLen = moltStartLen;
+    this.p.maxHp = Math.max(
+      60,
+      (PLAYER.hpBase + (moltStartLen - PLAYER.startLen) * PLAYER.hpPerLen + s.maxHpFlat + this.eliteBountyStacks * 6 + this.moltStage * 12) * s.maxHpMul,
+    );
     this.p.hp = this.p.maxHp;
     this.p.dashT = 0;
     this.p.dashCd = 0;
@@ -4183,15 +4849,24 @@ export class GameScene extends Phaser.Scene implements CombatHost, AiHost {
     this.sinceDamagedT = 99;
     this.frostAcidNovaCd = 0;
     this.p.stun = 0;
-    this.p.invuln = 1.2;
-    this.p.currentBuffT = 0;
+    this.p.invuln = 1.3;
+    this.p.currentBuffT = this.nextStageFrenzyBoost ? 8.0 : 0;
     this.p.surgeBuffT = 0;
     this.p.slowT = 0;
+    this.frenzyT = 0;
+    this.frenzyCharge = this.nextStageFrenzyBoost ? 65 : Math.min(35, this.frenzyCharge);
+    this.nextStageFrenzyBoost = false;
     this.status.reset();
-    if (this.build.getStacks('aegis_shatter') >= 2) {
-      this.grantShield(28, Math.max(42, s.overhealShieldCap));
+    const totalStartShield =
+      meta.getStartShield() +
+      this.nextStageBonusShield +
+      (this.build.getStacks('aegis_shatter') >= 2 ? 28 : 0);
+    this.nextStageBonusShield = 0;
+    if (totalStartShield > 0) {
+      this.grantShield(totalStartShield, Math.round(this.p.maxHp * 0.45));
     }
     this.stunHaloSpr.setVisible(false);
+    this.frenzyRingSpr.setVisible(false);
     this.shieldRingSpr.setVisible(this.status.shieldHp > 0);
     this.inkVigSpr.setAlpha(0);
     this.pFlashT = 0;
@@ -4219,7 +4894,7 @@ export class GameScene extends Phaser.Scene implements CombatHost, AiHost {
     this.lastStatus = '';
     this.lastDebuffStatus = '';
     this.statusBuffT.setText('');
-    this.statusDebuffT.setText('').setY(146);
+    this.statusDebuffT.setText('').setY(174);
     this.lastThreat = '';
     this.lastBossLine1 = '';
     this.lastBossLine2 = '';
@@ -4231,7 +4906,7 @@ export class GameScene extends Phaser.Scene implements CombatHost, AiHost {
 
     this.bg.setTheme(this.stageCfg.theme);
     this.world.buildForStage(this.stageNum, this.stageCfg.theme, this.stageCfg.biomeId, this.stageCfg.mapBuff.currentForceMul);
-    this.props.spawnForStage(this.world);
+    this.props.spawnForStage(this.world, this.activePortalBonus === 'rich_chests' ? 2 : 0);
     this.minimap.setRocks(this.world.rocks);
     this.worldCam.setZoom(1);
     this.worldCam.centerOn(this.p.x, this.p.y);
@@ -4242,9 +4917,20 @@ export class GameScene extends Phaser.Scene implements CombatHost, AiHost {
     this.overlay.updateBuildTray(this.build.getActiveList(), true);
 
     this.spawnInitialStageFish();
-    const lawNote = this.stageCfg.abyssalLawDesc ? ` · ${this.stageCfg.abyssalLawDesc}` : '';
-    this.showBanner(`${this.stageCfg.subtitle}${lawNote}`, '#ffd888', 2200);
+    const portalNote = this.activePortalBonus ? ` · ${PORTAL_BONUSES[this.activePortalBonus].name}` : '';
+    this.showBanner(`${this.stageCfg.subtitle}${portalNote} · 深潜蜕变 Lv.${this.moltStage}`, '#ffd888', 2200);
     this.fx.ring(this.p.x, this.p.y, 24, 320, 0x7ef2ff, 620);
+    if (this.activePortalBonus === 'bonus_draft') {
+      this.time.delayedCall(260, () => {
+        if (!this.over) {
+          this.queueDraft(
+            '航线奖励 · 基因泉涌',
+            '额外进化三选一',
+            '你选择的航线触发了基因泉涌，立即强化构筑！',
+          );
+        }
+      });
+    }
   }
 
   // ---------------------------------------------------------------- 大地图分区刷鱼
@@ -4299,11 +4985,13 @@ export class GameScene extends Phaser.Scene implements CombatHost, AiHost {
       return;
     }
 
-    // 定期补充特殊生态鱼（默认最多同时 3 条，受「深海垂钓者」等生态词条加成）
-    const maxSpecials = MAX_ACTIVE_SPECIAL_FISH + this.stats.specialCapBonus;
-    if (activeSpecials < maxSpecials && Math.random() < Math.min(0.45, 0.14 * this.stats.specialSpawnMul)) {
+    // 定期补充特殊生态鱼（默认最多同时 3 条，受「生态狂潮」与生态词条加成）
+    const portalSpecialCap = this.activePortalBonus === 'special_surge' ? 2 : 0;
+    const portalSpecialMul = this.activePortalBonus === 'special_surge' ? 2.0 : 1.0;
+    const maxSpecials = MAX_ACTIVE_SPECIAL_FISH + this.stats.specialCapBonus + portalSpecialCap;
+    if (activeSpecials < maxSpecials && Math.random() < Math.min(0.6, 0.14 * this.stats.specialSpawnMul * portalSpecialMul)) {
       const sk = this.pickStageSpecialFish();
-      if ((counts[sk] ?? 0) < CAPS[sk] + this.stats.specialCapBonus) {
+      if ((counts[sk] ?? 0) < CAPS[sk] + this.stats.specialCapBonus + (portalSpecialCap > 0 ? 1 : 0)) {
         this.spawnAt(sk, this.findSpawnPointInRing(420, 1220), randomElement(), false);
         this.spawnT = Phaser.Math.FloatBetween(0.75, 1.25);
         return;
@@ -4439,12 +5127,12 @@ export class GameScene extends Phaser.Scene implements CombatHost, AiHost {
     sfx.boss();
   }
 
-  /** 双生分裂：本体保留 58% 满血上限，裂影以互补属性与 48% 满血上限加入双 Boss 夹击 */
+  /** 双生分裂（第 3 关起触发）：按剩余血量公平拆分为【本体 36%】+【裂影 32%】，不再满血再生 */
   splitBoss(parent: Fish): Fish | null {
     if (parent.dead || parent.isSplitClone || this.bosses.length >= 2) return null;
     const origMax = parent.bossMaxHp;
     parent.bossTag = '本体';
-    parent.bossMaxHp = Math.round(origMax * 0.58);
+    parent.bossMaxHp = Math.round(origMax * 0.36);
     parent.bossHp = parent.bossMaxHp;
     parent.spawnLen = Math.round(parent.spawnLen * 0.88);
     parent.len = parent.spawnLen;
@@ -4465,7 +5153,7 @@ export class GameScene extends Phaser.Scene implements CombatHost, AiHost {
     clone.hasSplit = true;
     clone.phase2Triggered = true;
     clone.bossTag = '裂影';
-    clone.bossMaxHp = Math.round(origMax * 0.48);
+    clone.bossMaxHp = Math.round(origMax * 0.32);
     clone.bossHp = clone.bossMaxHp;
     clone.bossEvoLevel = parent.bossEvoLevel;
     clone.bossEvoExp = parent.bossEvoExp;
@@ -4675,48 +5363,37 @@ export class GameScene extends Phaser.Scene implements CombatHost, AiHost {
   }
 
   private showResult() {
-    if (this.resultBox) return;
-    const dim = this.add.rectangle(W / 2, H / 2, W, H, 0x021019, 0.68);
-    const panel = this.add.graphics();
-    panel.fillStyle(0x061c26, 0.96);
-    panel.fillRoundedRect(640 - 310, 360 - 220, 620, 440, 26);
-    panel.lineStyle(3, 0xff7b9c, 0.5);
-    panel.strokeRoundedRect(640 - 310, 360 - 220, 620, 440, 26);
-
-    const title = this.add.text(640, 200, '被吞噬了', {
-      fontFamily: FONT, fontSize: '46px', color: '#ff9fb4', fontStyle: 'bold',
-    }).setOrigin(0.5);
-    title.setStroke('#04222c', 8);
-
-    const sub = this.add.text(640, 246, `止步于 ${this.stageCfg.subtitle} · 词条共 ${this.build.getActiveList().reduce((a, b) => a + b.stacks, 0)} 层`, {
-      fontFamily: FONT, fontSize: '15px', color: '#bfe9f5',
-    }).setOrigin(0.5).setAlpha(0.85);
-
-    const stats = [
-      ['抵达关卡', `第 ${this.stageNum} 关`],
-      ['用时', this.timeT.text],
-      ['累计吞噬', `${this.eaten} 条`],
-      ['总得分', this.score.toLocaleString('en-US')],
-    ];
-    const statObjs: Phaser.GameObjects.GameObject[] = [];
-    stats.forEach(([k, v], i) => {
-      const col = i % 2;
-      const row = Math.floor(i / 2);
-      const x = 640 - 210 + col * 240;
-      const y = 304 + row * 60;
-      statObjs.push(this.add.text(x, y, k, {
-        fontFamily: FONT, fontSize: '15px', color: '#8fe4ff',
-      }).setOrigin(0, 0.5).setAlpha(0.8));
-      statObjs.push(this.add.text(x, y + 24, v, {
-        fontFamily: FONT, fontSize: '24px', color: '#ffffff', fontStyle: 'bold',
-      }).setOrigin(0, 0.5));
+    if (this.overlay.isOpen) return;
+    const payout = meta.settleRun({
+      victory: false,
+      stageReached: this.stageNum,
+      bossesDevoured: this.victorySettled ? Math.max(0, this.bossesDevoured - 5) : this.bossesDevoured,
+      eaten: this.victorySettled ? Math.floor(this.eaten * 0.35) : this.eaten,
+      elitesEaten: this.elitesEaten,
+      score: this.score,
+      maxCombo: this.comboBest,
+      runPearlsCollected: this.totalRunPearls,
+      difficultyScoreMul: this.difficulty.scoreMul,
     });
-
-    const box = this.add.container(0, 0, [dim, panel, title, sub, ...statObjs]).setDepth(201);
-    this.makeButton(box, 535, 488, 200, 52, '再来一局', () => this.scene.restart());
-    this.makeButton(box, 755, 488, 200, 52, '返回菜单', () => this.scene.start('Menu'));
-    this.uiLayer.add(box);
-    this.resultBox = box;
+    this.overlay.showRunEndModal({
+      victory: false,
+      canEndless: false,
+      stageNum: this.stageNum,
+      stageSubtitle: this.stageCfg.subtitle,
+      species: this.species,
+      score: this.score,
+      eaten: this.eaten,
+      elitesEaten: this.elitesEaten,
+      bossesDevoured: this.bossesDevoured,
+      maxCombo: this.comboBest,
+      timeText: this.timeT.text || '00:00',
+      owned: this.build.getActiveList(),
+      synergies: this.build.getActiveSynergies(),
+      payout,
+      onRestart: () => this.scene.restart(),
+      onOpenLab: () => this.scene.start('Menu', { openLab: true }),
+      onMenu: () => this.scene.start('Menu'),
+    });
   }
 
   private makeButton(

@@ -1,3 +1,5 @@
+import { fishPortrait } from './fishArt';
+import { icon } from './icons';
 import './overlay.css';
 import { RARITY_META } from './buffs';
 import type { ActiveBuffEntry, ActiveSynergyInfo, BuffDef } from './buffs';
@@ -159,11 +161,128 @@ export class DomOverlay {
     return this.visibleModal;
   }
 
+  private pauseButton?: HTMLButtonElement;
+
+  enablePause(onPause: () => void) {
+    const button = this.pauseButton = document.createElement('button');
+    button.type = 'button';
+    button.className = 'ov-pause';
+    button.innerHTML = icon('pause');
+    button.title = '暂停 (Esc)';
+    button.setAttribute('aria-label', '暂停');
+    button.onclick = () => { button.blur(); onPause(); };
+    this.root.appendChild(button);
+    this.syncTrayRect();
+  }
+
+  private mountModal(backdrop: HTMLElement) {
+    const panel = backdrop.querySelector<HTMLElement>('.ov-panel')!;
+    panel.setAttribute('role','dialog');
+    panel.setAttribute('aria-modal','true');
+    panel.setAttribute('aria-label',panel.querySelector('.ov-title')!.textContent!);
+    panel.tabIndex = -1;
+    this.modalHost.appendChild(backdrop);
+    panel.focus({preventScroll:true});
+    window.addEventListener('keydown',this.modalKeys,true);
+  }
+
+  private modalKeys = (e: KeyboardEvent) => {
+    if (!this.visibleModal) return;
+    if (e.repeat && (e.key === 'Enter' || e.key === 'Escape' || e.key === ' ')) {
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      return;
+    }
+    const active = document.activeElement;
+    if (e.key === 'Tab') {
+      const buttons = Array.from(this.modalHost.querySelectorAll<HTMLButtonElement>('button:enabled'))
+        .filter(el => el.getClientRects().length > 0);
+      const next = e.shiftKey ? -1 : 1;
+      const i = buttons.indexOf(active as HTMLButtonElement);
+      if (buttons.length) buttons[(i < 0 ? (e.shiftKey ? buttons.length-1 : 0) : (i+next+buttons.length)%buttons.length)].focus();
+    } else if (e.key === 'Enter' || e.key === ' ') {
+      if (!(active instanceof HTMLButtonElement) || !this.modalHost.contains(active)) return;
+      if (!e.repeat) active.click();
+    } else return;
+    e.preventDefault();
+    e.stopImmediatePropagation();
+  };
+
+  showPause(details: {stage:string; species:SpeciesDef; score:number; eaten:number; time:string;
+    resume:()=>void; leave:()=>void}) {
+    this.clearModal();
+    this.visibleModal = true;
+    this.renderBuildTray();
+    const backdrop = document.createElement('div');
+    backdrop.className = 'ov-backdrop';
+    backdrop.dataset.modal = 'pause';
+    const panel = document.createElement('div');
+    panel.className = 'ov-panel ov-pause-panel';
+    backdrop.appendChild(panel);
+    panel.innerHTML = `
+      <div class="ov-header">
+        <div class="ov-kicker">${details.stage}</div>
+        <h2 class="ov-title">远征暂停</h2>
+      </div>
+      <div class="ov-dive-info">
+        <img src="${fishPortrait(details.species.tex)}" alt="">
+        <b>${details.species.name}</b><span>${details.time}</span>
+        <span>得分 <b>${details.score.toLocaleString()}</b></span>
+        <span>吞噬 <b>${details.eaten}</b></span>
+      </div>
+      <p class="ov-instructions">左键发射水泡削弱大鱼，绿圈表示可以冲刺吞噬。<br>按空格或右键冲刺，连续吞噬可触发狂食暴走。</p>
+      ${this.renderOwnedHtml(this.lastOwned)}
+      <div class="ov-actions">
+        <button type="button" class="ov-btn secondary" data-action="sound"></button>
+        <button type="button" class="ov-btn" data-action="resume">继续远征　Esc</button>
+      </div>
+      <button type="button" class="ov-leave" data-action="leave">返回港湾</button>`;
+    const sound = panel.querySelector<HTMLButtonElement>('[data-action=sound]')!;
+    const leave = panel.querySelector<HTMLButtonElement>('[data-action=leave]')!;
+    const updateSound = () => { sound.innerHTML = icon(sfx.enabled?'sound':'mute') + (sfx.enabled?'音效开　M':'音效关　M'); };
+    const resume = () => {
+      this.clearModal();
+      sfx.uiClick();
+      details.resume();
+    };
+    let confirming = false;
+    leave.onclick = () => {
+      if (confirming) {
+        this.clearModal();
+        details.leave();
+        return;
+      }
+      confirming = true;
+      leave.classList.add('confirm');
+      leave.textContent = '确认放弃本局并返回港湾？本局奖励将不结算';
+    };
+    updateSound();
+    sound.onclick = () => { sfx.setEnabled(!sfx.enabled); updateSound(); sfx.uiClick(); };
+    panel.querySelector<HTMLButtonElement>('[data-action=resume]')!.onclick = resume;
+    this.mountModal(backdrop);
+    this.keyHandler = e => {
+      if (!this.visibleModal) return;
+      e.stopPropagation();
+      if (e.repeat) return;
+      if (e.key === 'Escape' || e.key === 'Enter') resume();
+      else if (e.key.toLowerCase() === 'm') sound.click();
+    };
+    window.addEventListener('keydown',this.keyHandler,true);
+  }
+
   private syncTrayRect() {
     const canvas = document.querySelector('#game canvas') as HTMLCanvasElement | null;
     if (!canvas) return;
     const r = canvas.getBoundingClientRect();
     if (r.width <= 0 || r.height <= 0) return;
+    if (this.pauseButton) {
+      const size = Math.max(34,Math.round(r.width*42/1280));
+      Object.assign(this.pauseButton.style, {
+        width: `${size}px`, height: `${size}px`,
+        left: `${r.left + r.width*1218/1280 - size/2}px`,
+        top: `${r.top + r.height*54/720 - size/2}px`,
+      });
+    }
     const left = r.left + r.width * (398 / 1280);
     const width = r.width * (484 / 1280);
     const top = r.top + r.height * (149 / 720);
@@ -179,6 +298,7 @@ export class DomOverlay {
   }
 
   private renderBuildTray() {
+    if (this.pauseButton) this.pauseButton.hidden = this.visibleModal;
     this.syncTrayRect();
     if (!this.trayWanted || this.visibleModal || this.lastOwned.length === 0) {
       this.hudTray.style.display = 'none';
@@ -250,7 +370,7 @@ export class DomOverlay {
       <div class="ov-header">
         <div class="ov-kicker">${opts.kicker}</div>
         <h2 class="ov-title">${opts.title}</h2>
-        <p class="ov-sub">${opts.subtitle} · 再次点击已选卡牌或按 Enter 快速确认</p>
+        <p class="ov-sub">${opts.subtitle}</p>
       </div>
       <div class="ov-cards"></div>
       <div class="ov-actions">
@@ -304,11 +424,13 @@ export class DomOverlay {
         confirmPick(false);
         return;
       }
+      if (panel.contains(document.activeElement)) panel.focus({preventScroll:true});
       selectedIdx = idx;
       sfx.uiClick();
       const picked = curChoices[idx];
       cardEls.forEach((el, i) => {
         const isSel = i === idx;
+        el.setAttribute('aria-pressed', String(isSel));
         el.classList.toggle('selected', isSel);
         el.classList.toggle('unselected', !isSel);
         const hintSpan = el.querySelector('[data-card-hint]');
@@ -324,7 +446,7 @@ export class DomOverlay {
       cardEls = [];
       selectedIdx = -1;
       confirmBtn.disabled = true;
-      confirmBtn.textContent = '请先选择一项词条（点击卡牌或按 1 / 2 / 3）';
+      confirmBtn.textContent = '请选择进化方向　1 / 2 / 3';
       curChoices.forEach((choice, idx) => {
         const card = this.createCardElement(choice, idx, () => selectCard(idx, true));
         cardEls.push(card);
@@ -364,7 +486,7 @@ export class DomOverlay {
     banishBtn?.addEventListener('click', doBanish);
 
     backdrop.appendChild(panel);
-    this.modalHost.appendChild(backdrop);
+    this.mountModal(backdrop);
 
     this.keyHandler = (e: KeyboardEvent) => {
       if (!this.visibleModal) return;
@@ -519,10 +641,12 @@ export class DomOverlay {
 
     const selectBonus = (idx: number) => {
       if (!this.visibleModal || !curChoices[idx]) return;
+      panel.focus({preventScroll:true});
       selectedCardIdx = idx;
       sfx.uiClick();
       cardEls.forEach((el, i) => {
         const isSel = i === idx;
+        el.setAttribute('aria-pressed', String(isSel));
         el.classList.toggle('selected', isSel);
         el.classList.toggle('unselected', !isSel);
         const hintSpan = el.querySelector('[data-card-hint]');
@@ -666,7 +790,7 @@ export class DomOverlay {
     });
 
     backdrop.appendChild(panel);
-    this.modalHost.appendChild(backdrop);
+    this.mountModal(backdrop);
 
     this.keyHandler = (e: KeyboardEvent) => {
       if (!this.visibleModal) return;
@@ -813,7 +937,7 @@ export class DomOverlay {
     });
 
     backdrop.appendChild(panel);
-    this.modalHost.appendChild(backdrop);
+    this.mountModal(backdrop);
 
     this.keyHandler = (e: KeyboardEvent) => {
       if (!this.visibleModal) return;
@@ -848,6 +972,7 @@ export class DomOverlay {
     panel.className = 'ov-panel ov-panel-wide';
 
     const render = () => {
+      const focused = document.activeElement as HTMLElement | null;
       const st = meta.state;
       const totalSpent = GENE_UPGRADES.reduce((sum, g) => {
         const lv = meta.getUpgradeLevel(g.id);
@@ -858,7 +983,7 @@ export class DomOverlay {
       panel.innerHTML = `
         <div class="ov-header">
           <div class="ov-kicker stage">永久成长 · META PROGRESSION</div>
-          <h2 class="ov-title">🧬 深海基因实验室</h2>
+          <h2 class="ov-title">深海基因实验室</h2>
           <div class="ov-rest-bar">
             <span class="ov-pearl-badge">◉ 永久珍珠：<b>${st.pearls}</b></span>
             <span>累计获得 <b>${st.totalPearlsEarned}</b></span>
@@ -866,14 +991,15 @@ export class DomOverlay {
           </div>
         </div>
 
-        <div class="ov-section-row"><span class="ov-section-title">物种进化库（4 种独特玩法物种）</span></div>
+        <div class="ov-section-row"><span class="ov-section-title">物种进化库</span></div>
         <div class="ov-species-grid">
           ${SPECIES_LIST.map((sp) => {
             const unlocked = meta.isSpeciesUnlocked(sp.id);
             const active = st.selectedSpecies === sp.id;
             const canBuy = !unlocked && st.pearls >= sp.unlockCost;
             return `
-              <button type="button" class="ov-sp-card${active ? ' active' : ''}${!unlocked ? ' locked' : ''}" data-species="${sp.id}" style="--accent:${sp.accent}">
+              <button type="button" class="ov-sp-card${active ? ' active' : ''}${!unlocked ? ' locked' : ''}" data-species="${sp.id}" style="--accent:${sp.accent}" ${!unlocked && !canBuy ? 'disabled' : ''}>
+                <img class="ov-portrait" alt="" src="${fishPortrait(sp.tex)}">
                 <div class="ov-sp-top">
                   <span class="ov-sp-name">${sp.name}</span>
                   <span class="ov-sp-role">${sp.role}</span>
@@ -887,7 +1013,7 @@ export class DomOverlay {
                         ? '<span style="color:#7ef2ff">点击切换出战</span>'
                         : canBuy
                           ? `<span style="color:#ffe066">◉ 点击解锁 (${sp.unlockCost} 珍珠)</span>`
-                          : `<span style="color:#ff9fb4">🔒 ${sp.unlockHint}</span>`
+                          : `<span style="color:#ff9fb4">${sp.unlockHint}</span>`
                   }
                 </div>
               </button>
@@ -921,10 +1047,16 @@ export class DomOverlay {
 
         <div class="ov-actions">
           <button type="button" class="ov-btn secondary" data-action="refund" ${totalSpent <= 0 ? 'disabled' : ''}>↺ 免费洗点 (+${totalSpent}◉)</button>
-          <button type="button" class="ov-btn" data-action="close">完成并返回（ESC）</button>
+          <button type="button" class="ov-btn" data-action="close">返回港湾　Esc</button>
         </div>
       `;
 
+      if (focused?.dataset.gene || focused?.dataset.species) {
+        const attr = focused.dataset.gene ? 'gene' : 'species';
+        const next = panel.querySelector<HTMLButtonElement>(`[data-${attr}="${focused.dataset[attr]}"]`);
+        if (next && !next.disabled) next.focus({preventScroll:true});
+        else panel.focus({preventScroll:true});
+      }
       panel.querySelectorAll<HTMLButtonElement>('[data-species]').forEach((btn) => {
         btn.addEventListener('click', () => {
           const id = btn.dataset.species as SpeciesDef['id'];
@@ -969,7 +1101,7 @@ export class DomOverlay {
 
     render();
     backdrop.appendChild(panel);
-    this.modalHost.appendChild(backdrop);
+    this.mountModal(backdrop);
 
     this.keyHandler = (e: KeyboardEvent) => {
       if (!this.visibleModal) return;
@@ -1001,7 +1133,7 @@ export class DomOverlay {
     panel.innerHTML = `
       <div class="ov-header">
         <div class="ov-kicker">深海档案 · CODEX & MILESTONES</div>
-        <h2 class="ov-title">📖 生态图鉴与成就悬赏</h2>
+        <h2 class="ov-title">生态图鉴与成就</h2>
         <div class="ov-rest-bar">
           <span>出征 <b>${st.stats.runs}</b> 次</span>
           <span>制霸 <b style="color:#ffe066">${st.stats.victories}</b> 次</span>
@@ -1064,7 +1196,7 @@ export class DomOverlay {
     });
 
     backdrop.appendChild(panel);
-    this.modalHost.appendChild(backdrop);
+    this.mountModal(backdrop);
 
     this.keyHandler = (e: KeyboardEvent) => {
       if (!this.visibleModal) return;
@@ -1085,6 +1217,7 @@ export class DomOverlay {
     const btn = document.createElement('button');
     btn.type = 'button';
     btn.className = `ov-card rarity-${def.rarity}`;
+    btn.setAttribute('aria-pressed','false');
     btn.dataset.buffId = def.id;
     btn.dataset.rarity = def.rarity;
     btn.style.setProperty('--accent', def.accent);
@@ -1126,6 +1259,7 @@ export class DomOverlay {
   }
 
   clearModal() {
+    window.removeEventListener('keydown',this.modalKeys,true);
     this.visibleModal = false;
     this.modalHost.innerHTML = '';
     if (this.keyHandler) {
@@ -1137,6 +1271,7 @@ export class DomOverlay {
 
   destroy() {
     this.clearModal();
+    this.pauseButton?.remove();
     this.hudTray.remove();
     this.modalHost.remove();
     window.removeEventListener('resize', this.onWinResize);

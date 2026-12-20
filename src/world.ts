@@ -97,7 +97,7 @@ export class SeaWorld {
       spr.setDepth(8.5);
       // reef-pillar 内部实体半径约 70px
       spr.setScale(baseR / 70);
-      spr.setRotation((i * 1.13 + stageNum * 0.7) % (Math.PI * 2));
+      spr.setFlipX((i+stageNum)%2 === 0).setRotation(0.21*Math.sin(i*1.7 + stageNum));
       spr.setTint(theme.decoTint === 0xffffff ? 0xdff5ff : theme.decoTint);
       this.layer.add(spr);
       this.rocks.push({ x, y, radius: baseR, spr });

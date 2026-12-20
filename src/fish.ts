@@ -188,6 +188,7 @@ export interface Fish {
   squashT: number;
   ghostT: number;
   phase: number;
+  swimPhase: number;
   summonCd: number;
   charge: boolean;
   dead: boolean;
@@ -207,7 +208,7 @@ export function faceAngle(spr: Phaser.GameObjects.Image, angle: number) {
   const pitch = Phaser.Math.Clamp(Math.atan2(dy, Math.abs(dx)), -0.62, 0.62);
   spr.setFlipX(dx < 0);
   spr.setFlipY(false);
-  spr.setRotation(pitch);
+  spr.setRotation(dx < 0 ? -pitch : pitch);
 }
 
 export function makeFish(
@@ -409,6 +410,7 @@ export function makeFish(
     squashAmp: 0,
     squashT: 9,
     ghostT: 0,
+    swimPhase: Math.random() * Math.PI * 2,
     phase: Math.random() * 6.28,
     summonCd: 7,
     charge: false,

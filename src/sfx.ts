@@ -11,6 +11,11 @@ class SfxEngine {
   private lastPlayed: Record<string, number> = {};
   enabled = true;
 
+  constructor() {
+    try { this.enabled = localStorage.getItem('devour.sound') !== 'off'; }
+    catch { /* Private browsing may disable local storage. */ }
+  }
+
   private allow(key: string, minGapMs: number): boolean {
     const now = performance.now();
     const prev = this.lastPlayed[key] ?? 0;
@@ -29,7 +34,7 @@ class SfxEngine {
     try {
       this.ctx = new AC();
       this.master = this.ctx.createGain();
-      this.master.gain.value = 0.42;
+      this.master.gain.value = this.enabled ? 0.42 : 0;
       this.master.connect(this.ctx.destination);
     } catch {
       this.ctx = null;
@@ -38,6 +43,7 @@ class SfxEngine {
 
   setEnabled(v: boolean) {
     this.enabled = v;
+    try { localStorage.setItem('devour.sound', v ? 'on' : 'off'); } catch { /* session only */ }
     if (this.master) this.master.gain.value = v ? 0.42 : 0;
   }
 

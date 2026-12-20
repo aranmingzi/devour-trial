@@ -1,3 +1,4 @@
+import { swimFrame } from '../fishArt';
 import Phaser from 'phaser';
 import {
   ARENA, ARENA_CY, ARENA_CX, BUBBLE, CAPS, FONT, GROWTH, H, MAX_ACTIVE_SPECIAL_FISH, PLAYER, SPECIAL_FISH_KINDS, SPECS, UNLOCK, W, WORLD_H, WORLD_W,
@@ -166,6 +167,8 @@ export class GameScene extends Phaser.Scene implements CombatHost, AiHost {
 
   private playerSpr!: Phaser.GameObjects.Image;
   playerElemSpr!: Phaser.GameObjects.Image;
+  private playerLight!: Phaser.GameObjects.Image;
+  private playerMarker!: Phaser.GameObjects.Triangle;
   private playerRangeSpr!: Phaser.GameObjects.Image;
   private frenzyRingSpr!: Phaser.GameObjects.Image;
   private stunHaloSpr!: Phaser.GameObjects.Image;
@@ -341,7 +344,7 @@ export class GameScene extends Phaser.Scene implements CombatHost, AiHost {
   private lastTwinMode = -1;
   private lastElem: ElementId | null = null;
 
-  private pauseBox: Phaser.GameObjects.Container | null = null;
+  private finPhase = 0;
   private resultBox: Phaser.GameObjects.Container | null = null;
 
   constructor() {
@@ -884,7 +887,9 @@ export class GameScene extends Phaser.Scene implements CombatHost, AiHost {
     this.paused = false;
     this.bossActive = false;
     this.bossDefeated = false;
-    this.pauseBox = null;
+    this.finPhase = 0;
+    this.time.paused = false;
+    this.tweens.resumeAll();
     this.resultBox = null;
     this.lastHp = this.lastSize = this.lastScore = this.lastEaten = this.lastPearlStr = this.lastFrenzyStr = this.lastBountyStr = this.lastTime = this.lastDash = this.lastStatus = this.lastDebuffStatus = this.lastThreat = this.lastBossLine1 = this.lastBossLine2 = this.lastBossStatusStr = this.lastBossStatusColor = '';
     this.bossLabelRefreshT = 0;
@@ -931,7 +936,13 @@ export class GameScene extends Phaser.Scene implements CombatHost, AiHost {
 
     this.fx = new Fx(this, this.worldLayer);
     this.overlay = new DomOverlay();
-    this.events.once('shutdown', () => this.overlay.destroy());
+    this.overlay.enablePause(() => this.pauseRun());
+    const onBlur = () => this.pauseRun();
+    window.addEventListener('blur',onBlur);
+    this.events.once('shutdown', () => {
+      window.removeEventListener('blur',onBlur);
+      this.overlay.destroy();
+    });
 
     // 3) 水泡与敌方弹幕对象池（全部归入 worldLayer）
     for (let i = 0; i < 140; i++) {
@@ -973,6 +984,12 @@ export class GameScene extends Phaser.Scene implements CombatHost, AiHost {
     }
 
     // 4) 玩家与跟随镜头
+    this.playerLight = this.add.image(this.p.x,this.p.y,'glow')
+      .setTint(0xffc96c).setBlendMode(Phaser.BlendModes.ADD)
+      .setDepth(DEPTH.player - 0.45).setAlpha(0.34);
+    this.playerMarker = this.add.triangle(this.p.x,this.p.y,0,0,15,0,7.5,9,0xffde75)
+      .setStrokeStyle(2,0x472328).setDepth(DEPTH.player + 0.55);
+    this.worldLayer.add([this.playerLight,this.playerMarker]);
     this.playerRangeSpr = this.add.image(this.p.x, this.p.y, 'range-ring')
       .setDepth(DEPTH.player - 0.5)
       .setAlpha(0.16);
@@ -1027,7 +1044,9 @@ export class GameScene extends Phaser.Scene implements CombatHost, AiHost {
 
     this.stageBounty = this.rollStageBounty(1);
     this.spawnInitialStageFish();
-    this.showBanner(`${this.stageCfg.subtitle} · ${this.species.name}深潜启航`, '#e6fcff', 1700);
+    this.showBanner(meta.state.stats.runs === 0
+      ? '左键削弱大鱼，冲刺吞噬绿圈猎物'
+      : `${this.stageCfg.subtitle} · ${this.species.name}深潜启航`, '#e6fcff', 1650, 189);
     if (meta.hasOpeningFreeDraft()) {
       this.time.delayedCall(260, () => {
         if (!this.over) {
@@ -1093,22 +1112,24 @@ export class GameScene extends Phaser.Scene implements CombatHost, AiHost {
     };
 
     const g = addUi(this.add.graphics().setDepth(100));
-    g.fillStyle(0x041b26, 0.84);
+    g.fillStyle(0x031933, 0.92);
     g.fillRoundedRect(24, 18, 348, 114, 18);
     g.fillRoundedRect(908, 18, 348, 114, 18);
-    g.lineStyle(2, 0x8fe4ff, 0.16);
+    g.lineStyle(1.5, 0x8fcfff, 0.38);
     g.strokeRoundedRect(24, 18, 348, 114, 18);
     g.strokeRoundedRect(908, 18, 348, 114, 18);
 
-    g.fillStyle(0x0a2a38, 1);
+    g.fillStyle(0x123653, 1);
     g.fillRoundedRect(44, 56, 298, 16, 8);
     g.fillRoundedRect(44, 104, 298, 10, 5);
 
-    const apexX = 44 + 298 * Phaser.Math.Clamp((PLAYER.apexLen - PLAYER.startLen) / (PLAYER.maxLen - PLAYER.startLen), 0, 1);
-    g.fillStyle(0x04141d, 1);
-    g.fillRect(apexX - 1, 101, 4, 16);
-    g.fillStyle(0xffffff, 0.85);
-    g.fillRect(apexX, 101, 1.5, 16);
+    // Tick marks show actual draft thresholds on the same scale as the growth bar.
+    const ticks = addUi(this.add.graphics().setDepth(102.5));
+    for (const length of PLAYER.draftMilestones) {
+      const x = Math.round(44 + 298 * (length-PLAYER.startLen)/(PLAYER.apexLen-PLAYER.startLen));
+      ticks.fillStyle(0x021632,0.84).fillRect(x-1,104,3,10);
+      ticks.fillStyle(0xdffaff,0.86).fillRect(x,103,1,12);
+    }
 
     this.hpBarFill = addUi(this.add.image(44, 56, 'hud-bar-hp').setOrigin(0, 0).setDepth(102));
     this.sizeBarFill = addUi(this.add.image(44, 104, 'hud-bar-size').setOrigin(0, 0).setDepth(102));
@@ -1118,13 +1139,13 @@ export class GameScene extends Phaser.Scene implements CombatHost, AiHost {
         this.add.text(x, y, '', {
           fontFamily: FONT, fontSize: `${size}px`, color,
           fontStyle: bold ? 'bold' : 'normal',
-        }).setDepth(103),
+        }).setDepth(103).setResolution(2),
       );
 
     const hint = (x: number, y: number, text: string, color: string, size = 13, origin = 0) =>
       addUi(
         this.add.text(x, y, text, { fontFamily: FONT, fontSize: `${size}px`, color })
-          .setOrigin(origin, 0.5).setDepth(103).setAlpha(0.76),
+          .setOrigin(origin, 0.5).setDepth(103).setResolution(2).setAlpha(0.93),
       );
 
     this.stageBadgeT = mk(44, 34, 13, '#8fe4ff', true).setOrigin(0, 0.5);
@@ -1136,7 +1157,7 @@ export class GameScene extends Phaser.Scene implements CombatHost, AiHost {
     this.pressureBadgeT.setText(this.stageCfg.pressureLabel || '');
 
     // 阶段海域悬赏小胶囊 + 限时增益/异常双轨指示
-    this.bountyBg = addUi(this.add.rectangle(24, 138, 348, 22, 0x0a2130, 0.84).setOrigin(0, 0).setDepth(101));
+    this.bountyBg = addUi(this.add.rectangle(24, 138, 348, 22, 0x071e39, 0.93).setOrigin(0, 0).setDepth(101));
     this.bountyBg.setStrokeStyle(1, 0xffd86b, 0.42);
     this.bountyTxt = mk(34, 149, 12, '#ffe482', true).setOrigin(0, 0.5).setStroke('#041520', 3);
 
@@ -1145,15 +1166,15 @@ export class GameScene extends Phaser.Scene implements CombatHost, AiHost {
 
     hint(924, 34, '得分', '#8fe4ff');
     this.scoreT = mk(924, 48, 26, '#ffe07a', true);
-    hint(1068, 34, '吞噬', '#8fe4ff');
-    this.eatenT = mk(1068, 48, 24, '#9dffb0', true);
-    hint(1152, 34, '珍珠 ◉', '#ffe066');
-    this.pearlTxt = mk(1152, 48, 24, '#ffe47a', true);
+    hint(1046, 34, '吞噬', '#8fe4ff');
+    this.eatenT = mk(1046, 48, 24, '#9dffb0', true);
+    hint(1118, 34, '珍珠', '#ffe066');
+    this.pearlTxt = mk(1118, 48, 24, '#ffe47a', true);
     this.threatTxt = mk(924, 96, 13, '#8fe4ff', true).setOrigin(0, 0);
     this.timeT = mk(1236, 96, 15, '#bfe9f5').setOrigin(1, 0);
 
     // 顶部居中常驻地图生态 Buff 铭牌（霸主登场时自动紧贴霸主血条下方，紧凑不压视野）
-    this.mapBuffBg = this.add.rectangle(0, 0, 484, 26, 0x041b26, 0.84);
+    this.mapBuffBg = this.add.rectangle(0, 0, 484, 26, 0x031933, 0.91);
     this.mapBuffBg.setStrokeStyle(1.5, this.stageCfg.mapBuff.tint, 0.52);
     this.mapBuffTxt = this.add.text(0, 0, '', {
       fontFamily: FONT, fontSize: '12px', color: this.stageCfg.mapBuff.accent, fontStyle: 'bold',
@@ -1202,9 +1223,9 @@ export class GameScene extends Phaser.Scene implements CombatHost, AiHost {
 
     // 底部操作条（冲刺条 + 狂食暴走能量条 + 元素克制 + 简明按键提示）
     const strip = addUi(this.add.graphics().setDepth(101));
-    strip.fillStyle(0x03141d, 0.84);
+    strip.fillStyle(0x041831, 0.93);
     strip.fillRoundedRect(24, 662, 1232, 44, 12);
-    strip.lineStyle(1.5, 0x8fe4ff, 0.14);
+    strip.lineStyle(1.5, 0x8fe4ff, 0.34);
     strip.strokeRoundedRect(24, 662, 1232, 44, 12);
     strip.fillStyle(0x06202b, 0.95);
     strip.fillRoundedRect(88, 678, 150, 12, 6);
@@ -1224,14 +1245,14 @@ export class GameScene extends Phaser.Scene implements CombatHost, AiHost {
     this.elemHudCounter = mk(742, 684, 12, '#cfeeff').setOrigin(0, 0.5).setAlpha(0.88);
 
     addUi(
-      this.add.text(1240, 684, 'WASD · 左键水泡 · 空格/右键冲刺 · ESC暂停', {
+      this.add.text(1240, 684, '左键发射水泡　空格 / 右键冲刺　Esc 暂停', {
         fontFamily: FONT, fontSize: '11.5px', color: '#cfeeff',
-      }).setOrigin(1, 0.5).setDepth(103).setAlpha(0.62),
+      }).setOrigin(1, 0.5).setDepth(103).setResolution(2).setAlpha(0.9),
     );
 
     this.bannerT = addUi(
       this.add.text(640, 224, '', {
-        fontFamily: FONT, fontSize: '36px', color: '#eafcff', fontStyle: 'bold',
+        fontFamily: FONT, fontSize: '27px', color: '#eafcff', fontStyle: 'bold',
       }).setOrigin(0.5, 0.5).setDepth(109).setAlpha(0),
     );
     this.bannerT.setStroke('#062533', 8);
@@ -1257,7 +1278,7 @@ export class GameScene extends Phaser.Scene implements CombatHost, AiHost {
 
   private refreshMapBuffHud() {
     const mb = this.stageCfg.mapBuff;
-    this.mapBuffTxt.setText(`地图增益【${mb.buffName}】 ${mb.positiveDesc}`).setColor(mb.accent);
+    this.mapBuffTxt.setResolution(2).setText(`${mb.buffName}　${mb.positiveDesc}`).setColor(mb.accent);
     const w = Phaser.Math.Clamp(Math.ceil(this.mapBuffTxt.width) + 34, 460, 520);
     this.mapBuffBg.setSize(w, 30);
     this.mapBuffBg.setStrokeStyle(1.5, mb.tint, 0.58);
@@ -1560,7 +1581,7 @@ export class GameScene extends Phaser.Scene implements CombatHost, AiHost {
     const tStr = `${String(Math.floor(total / 60)).padStart(2, '0')}:${String(total % 60).padStart(2, '0')}`;
     if (tStr !== this.lastTime) { this.timeT.setText(tStr); this.lastTime = tStr; }
 
-    const dStr = dr >= 0.999 ? '就绪' : '充能中';
+    const dStr = dr >= 0.999 ? '就绪' : `${(Math.ceil(p.dashCd*10)/10).toFixed(1)}s`;
     if (dStr !== this.lastDash) {
       this.dashTxt.setText(dStr);
       this.dashTxt.setColor(dr >= 0.999 ? '#9dffb0' : '#7fcfe8');
@@ -1575,15 +1596,16 @@ export class GameScene extends Phaser.Scene implements CombatHost, AiHost {
 
   showBanner(text: string, color: string, ms: number, y = 224) {
     this.bannerT.setText(text);
+    const fit = Math.min(1, (W - 100) / this.bannerT.width);
     this.bannerT.setColor(color);
     this.bannerT.setY(y);
     this.bannerT.setAlpha(0);
-    this.bannerT.setScale(0.86);
+    this.bannerT.setScale(0.88 * fit);
     this.tweens.killTweensOf(this.bannerT);
     this.tweens.add({
       targets: this.bannerT,
       alpha: 1,
-      scale: 1,
+      scale: fit,
       duration: 240,
       ease: 'Back.easeOut',
       hold: ms,
@@ -1599,10 +1621,11 @@ export class GameScene extends Phaser.Scene implements CombatHost, AiHost {
     const dtRaw = Math.min(delta, 50) / 1000;
 
     if (Phaser.Input.Keyboard.JustDown(this.keys.ESC) && !this.over && !this.overlay.isOpen) {
-      this.togglePause();
+      this.pauseRun();
     }
     if (Phaser.Input.Keyboard.JustDown(this.keys.M)) sfx.setEnabled(!sfx.enabled);
 
+    if (this.paused) return;
     this.bg.update(dtRaw, this.worldCam);
     this.world.update(dtRaw);
 
@@ -1701,7 +1724,7 @@ export class GameScene extends Phaser.Scene implements CombatHost, AiHost {
     // 缩放世界坐标精准瞄准
     const worldPt = this.worldCam.getWorldPoint(ptr.x, ptr.y);
     const aim = Math.atan2(worldPt.y - p.y, worldPt.x - p.x);
-    if (p.stun <= 0) p.facing = aim;
+    if (p.stun <= 0 && this.hasPointer) p.facing = aim;
 
     p.invuln = Math.max(0, p.invuln - dt);
     p.dashCd = Math.max(0, p.dashCd - dt);
@@ -1974,7 +1997,10 @@ export class GameScene extends Phaser.Scene implements CombatHost, AiHost {
     this.pGulpT += dt;
     const sq = this.pSquashAmp * Math.exp(-this.pSquashT * 12) * Math.cos(this.pSquashT * 34);
     const gulp = this.pGulpAmp * Math.exp(-this.pGulpT * 9) * Math.cos(this.pGulpT * 26);
-    const swim = Math.sin(this.elapsed * 9) * 0.024 * Math.min(1, Math.hypot(p.vx, p.vy) / 220);
+    const effort = Math.min(1, Math.hypot(p.vx, p.vy) / 250);
+    this.finPhase += dt * (4 + 9 * effort + (p.dashT > 0 ? 8 : 0));
+    swimFrame(spr, this.finPhase);
+    const swim = Math.sin(this.finPhase) * 0.009 * effort;
     spr.setScale(
       base * dashBoost * (1 - 0.2 * sq) * (1 + 0.17 * gulp) * (1 + swim),
       base * (2 - dashBoost) * (1 + 0.16 * sq) * (1 + 0.17 * gulp) * (1 - swim),
@@ -2001,7 +2027,11 @@ export class GameScene extends Phaser.Scene implements CombatHost, AiHost {
     }
 
     const badgeScale = Phaser.Math.Clamp(p.len / 240, 0.34, 0.62);
-    this.playerElemSpr.setPosition(p.x, p.y - p.len * 0.32 - 8);
+    const badgeY = p.y - p.len * 0.39 - 8;
+    this.playerElemSpr.setPosition(p.x, badgeY);
+    this.playerLight.setPosition(p.x,p.y).setScale((p.len * 1.55 + 22)/256);
+    this.playerMarker.setPosition(p.x,badgeY - badgeScale * 28 - 9)
+      .setVisible(this.status.stunT <= 0);
     this.playerElemSpr.setScale(badgeScale);
 
     // 眩晕星环 / 寒霜护膜 / 墨雾暗角（全预烘焙 Sprite，零 Graphics.clear）
@@ -2965,7 +2995,9 @@ export class GameScene extends Phaser.Scene implements CombatHost, AiHost {
       if (f.squashT > 0.6) f.squashAmp = 0;
     }
     const spd = Math.hypot(f.vx, f.vy);
-    const swim = Math.sin(this.elapsed * (5 + Math.min(spd, 400) * 0.025) + f.phase) * 0.026;
+    f.swimPhase += dt * ((f.kind === 'boss' ? 2.5 : 4) + Math.min(spd, 400) * 0.033);
+    swimFrame(f.spr, f.swimPhase);
+    const swim = Math.sin(f.swimPhase) * 0.012;
     const lungeStretch = f.state === 'lunge' ? 1.12 : 1;
     const puffScale = f.kind === 'puffer' && f.puffed ? 1.26 : 1;
     f.spr.setScale(
@@ -2974,9 +3006,8 @@ export class GameScene extends Phaser.Scene implements CombatHost, AiHost {
     );
     f.radius = f.len * (f.kind === 'puffer' && f.puffed ? 0.52 : 0.4);
 
-    const speed = Math.hypot(f.vx, f.vy);
     if (
-      speed > 8 &&
+      spd > 8 &&
       !isTelegraphState(f.state) &&
       f.state !== 'weak' &&
       f.state !== 'beam_sweep' &&
@@ -3041,7 +3072,7 @@ export class GameScene extends Phaser.Scene implements CombatHost, AiHost {
     const topFactor =
       f.kind === 'puffer' && f.puffed ? 0.68
         : f.kind === 'puffer' || f.kind === 'jelly' ? 0.44
-          : 0.26;
+          : f.kind === 'boss' ? 0.41 : 0.33;
     const badgeY = y - f.len * topFactor - 8;
     f.elemSpr
       .setPosition(hasAffix ? x + elemScale * 26 : x, badgeY)
@@ -5326,40 +5357,27 @@ export class GameScene extends Phaser.Scene implements CombatHost, AiHost {
     this.time.delayedCall(650, () => this.showResult());
   }
 
-  private togglePause() {
-    if (this.paused) {
-      this.paused = false;
-      this.pauseBox?.setVisible(false);
-      this.overlay.updateBuildTray(this.build.getActiveList(), true);
-      return;
-    }
+  private pauseRun() {
+    if (this.over || this.paused || this.overlay.isOpen) return;
     this.paused = true;
-    this.overlay.updateBuildTray(this.build.getActiveList(), false);
-    if (!this.pauseBox) this.pauseBox = this.buildPauseBox();
-    this.pauseBox.setVisible(true);
-  }
-
-  private buildPauseBox() {
-    const dim = this.add.rectangle(W / 2, H / 2, W, H, 0x021019, 0.62);
-    const panel = this.add.graphics();
-    panel.fillStyle(0x07222e, 0.96);
-    panel.fillRoundedRect(640 - 230, 360 - 140, 460, 280, 24);
-    panel.lineStyle(3, 0x8fe4ff, 0.3);
-    panel.strokeRoundedRect(640 - 230, 360 - 140, 460, 280, 24);
-
-    const title = this.add.text(640, 292, '已暂停', {
-      fontFamily: FONT, fontSize: '40px', color: '#eafcff', fontStyle: 'bold',
-    }).setOrigin(0.5);
-    const sub = this.add.text(640, 340, 'ESC 继续 · M 静音切换', {
-      fontFamily: FONT, fontSize: '15px', color: '#9fe8ff',
-    }).setOrigin(0.5).setAlpha(0.75);
-
-    const box = this.add.container(0, 0, [dim, panel, title, sub]).setDepth(200);
-    this.makeButton(box, 640, 400, 180, 48, '继续', () => this.togglePause());
-    this.makeButton(box, 640, 462, 180, 48, '返回菜单', () => this.scene.start('Menu'));
-    box.setVisible(false);
-    this.uiLayer.add(box);
-    return box;
+    this.time.paused = true;
+    this.tweens.pauseAll();
+    this.input.keyboard?.resetKeys();
+    this.dashBuf = 0;
+    this.reticleSpr.setVisible(false);
+    const resume = () => {
+      this.input.keyboard?.resetKeys();
+      this.time.paused = false;
+      this.tweens.resumeAll();
+      this.paused = false;
+    };
+    this.overlay.showPause({
+      stage: `${this.stageCfg.subtitle} · ${this.difficulty.name}`,
+      species: this.species, score:this.score, eaten:this.eaten,
+      time: this.timeT.text || '00:00',
+      resume,
+      leave: () => { resume(); this.scene.start('Menu'); },
+    });
   }
 
   private showResult() {
@@ -5396,22 +5414,4 @@ export class GameScene extends Phaser.Scene implements CombatHost, AiHost {
     });
   }
 
-  private makeButton(
-    parent: Phaser.GameObjects.Container,
-    x: number, y: number, w: number, h: number,
-    label: string, onClick: () => void,
-  ) {
-    const bg = this.add.rectangle(0, 0, w, h, 0x1b8fb8, 1);
-    bg.setStrokeStyle(3, 0x8fe4ff, 0.85);
-    bg.setInteractive({ useHandCursor: true });
-    const t = this.add.text(0, 0, label, {
-      fontFamily: FONT, fontSize: '22px', color: '#eafcff', fontStyle: 'bold',
-    }).setOrigin(0.5);
-    bg.on('pointerover', () => bg.setFillStyle(0x27aada, 1));
-    bg.on('pointerout', () => bg.setFillStyle(0x1b8fb8, 1));
-    bg.on('pointerdown', () => { sfx.uiClick(); onClick(); });
-    const c = this.add.container(x, y, [bg, t]);
-    parent.add(c);
-    return c;
-  }
 }

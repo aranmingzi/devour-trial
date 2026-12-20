@@ -1185,3 +1185,101 @@
   opacity: 0.42;
   border-style: dashed;
 }
+
+/* Shared desktop controls */
+.ov-backdrop {
+  background:rgba(1,10,29,.72);
+  backdrop-filter:blur(8px);
+}
+.ov-panel {
+  outline:0;
+  background:linear-gradient(150deg,#0b3454,#061e39 50%,#031429);
+  border:1px solid #72cdf382;
+  scroll-padding:18px 0 85px;
+}
+.ov-title { letter-spacing:1px }
+.ov-panel button { font-family:inherit; transition:border-color .15s,box-shadow .15s,filter .15s }
+.ov-panel button:hover,.ov-panel button:focus-visible { transform:none }
+.ov-panel button:active:not(:disabled) { filter:brightness(.86) }
+.ov-panel .ov-btn:not(.secondary) {
+  background:linear-gradient(#ffe899,#ffbd4c);
+  color:#482200;
+  border:1px solid #fff0a9;
+  box-shadow:inset 0 2px #fff9,0 3px #ac601f;
+}
+.ov-actions { flex-wrap:wrap }
+.ov-panel .ov-btn { display:inline-flex; gap:8px; align-items:center; justify-content:center }
+.ov-panel .ov-btn:disabled { color:#d0e3ef; background:#1c3c57; border-color:#335774; box-shadow:none }
+.ov-btn.secondary { background:#0c2f4c; color:#e3f6ff }
+.ov-panel .ov-card.selected { transform:none; outline:2px solid #6efbe8; outline-offset:1px }
+.ov-card.unselected { opacity:.91 }
+.ov-panel .ov-card:focus-visible { outline:3px solid #fff5c7; outline-offset:3px }
+.ov-card { font-size:14px }
+.ov-panel .ov-sp-card,.ov-panel .ov-gene-card,.ov-ms-card {
+  background:#08233e;
+  font-size:14px;
+  border-radius:12px;
+}
+.ov-panel .ov-sp-card { align-items:stretch; padding:10px 12px }
+.ov-panel .ov-sp-card.active { background:#0f3e57; border-color:#7bfff1; box-shadow:none }
+.ov-sp-card:disabled,.ov-gene-card:disabled { opacity:.88; cursor:default }
+.ov-sp-card:disabled:hover { border-color:#8fe4ff44; border-top-color:var(--accent) }
+.ov-portrait { height:64px; width:auto; object-fit:contain; margin: -5px auto 3px }
+.ov-sp-trait,.ov-gene-desc { font-size:12.5px; line-height:1.6 }
+.ov-sp-foot { font-size:12px }
+.ov-backdrop:is([data-modal=gene-lab],[data-modal=codex],[data-modal=stage-rest]) .ov-panel {
+  padding-bottom:0;
+}
+.ov-backdrop:is([data-modal=gene-lab],[data-modal=codex],[data-modal=stage-rest]) .ov-actions {
+  position:sticky;
+  bottom:0;
+  z-index:3;
+  background:linear-gradient(#071e35,#05162c);
+  box-shadow:0 -8px 15px #02132bd1;
+  border-top:1px solid #81c4f53b;
+  padding:11px 10px 15px;
+  margin:16px -10px 0;
+}
+.ov-pause {
+  position:fixed;
+  z-index:16;
+  background:#113d60;
+  color:#d3faff;
+  border:1px solid #7cdbff88;
+  border-radius:11px;
+  pointer-events:auto;
+  cursor:pointer;
+}
+.ov-pause svg { vertical-align:middle; fill:currentColor }
+.ov-pause:hover,.ov-pause:focus-visible { color:white; border-color:white; background:#1d5c83 }
+.ov-pause-panel { width:min(550px,90vw); text-align:center; padding:28px 32px 20px }
+.ov-dive-info {
+  display:flex;
+  align-items:center;
+  justify-content:center;
+  gap:14px;
+  font-size:14px;
+  color:#c9edff;
+  background:#00172e94;
+  border-radius:13px;
+  padding:8px;
+}
+.ov-dive-info img { width:85px }
+.ov-dive-info b { color:#ffdf94 }
+.ov-instructions { font-size:15px; line-height:1.95; color:#d6e9fb }
+.ov-pause-panel .ov-actions { margin-bottom:10px }
+.ov-pause-panel .ov-btn { flex:1; min-height:50px }
+.ov-leave { padding:10px; background:none; border:none; cursor:pointer; color:#bfd9ef; font-size:14px }
+.ov-leave:hover,.ov-leave.confirm { color:#ffb499; text-decoration:underline }
+@media (max-height:620px) {
+  .ov-backdrop { padding:10px 16px }
+  .ov-panel { padding-top:15px }
+  .ov-title { font-size:23px }
+  .ov-header { margin-bottom:12px }
+  .ov-portrait { height:48px }
+  .ov-card { padding:12px }
+  .ov-desc { font-size:13px }
+  .ov-panel .ov-btn { padding:10px 20px; font-size:15px }
+  .ov-card-mid,.ov-card-top { margin-bottom:8px }
+  .ov-panel .ov-sp-card { padding:8px 10px }
+}

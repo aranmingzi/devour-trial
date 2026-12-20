@@ -55,6 +55,7 @@ export class Backdrop {
   private bh: number;
   private worldMode: boolean;
   private parallax: ParallaxItem[] = [];
+  private panorama?: Phaser.GameObjects.Image;
   private whale: Phaser.GameObjects.Image | null = null;
   private whaleDir = 1;
   private causticTiles: Phaser.GameObjects.TileSprite[] = [];
@@ -81,6 +82,13 @@ export class Backdrop {
 
     // ---------- P1 多速视差远景（大气透视：越远越淡、越接近水色） ----------
     if (worldMode) {
+      // Cover the full camera travel including the late-game 0.78x zoom.
+      if (scene.textures.exists('reef-panorama')) {
+        const scroll = 0.09;
+        this.panorama = addObj(scene.add.image(
+          W/2 + (WORLD_W-W)/2*scroll, H/2 + (WORLD_H-H)/2*scroll, 'reef-panorama',
+        )).setScrollFactor(scroll).setDisplaySize(1904,1071).setDepth(0.1);
+      }
       // 最远山脉（0.16×）：始终浮在画面下半部
       for (let i = 0; i < 3; i++) {
         const img = addObj(scene.add.image(-300 + i * 1240, 760, 'far-ridge2'));
@@ -299,6 +307,8 @@ export class Backdrop {
   setTheme(theme: StageTheme) {
     this.theme = theme;
 
+    this.panorama?.setAlpha(theme === STAGE_THEMES.coral ? 0.46 : 0.34)
+      .setTint(theme === STAGE_THEMES.coral ? 0xbbddff : theme.rayTint);
     this.waterG.clear();
     this.waterG.fillGradientStyle(
       theme.waterTopLeft, theme.waterTopRight, theme.waterBotLeft, theme.waterBotRight, 1,
@@ -413,7 +423,7 @@ export class Backdrop {
     // 焦散：两层反向漂移 + 微幅呼吸缩放；镜头越深光纹越弱（水面光线衰减）
     if (this.causticTiles.length) {
       const depthK = cam ? Phaser.Math.Clamp(cam.midPoint.y / this.bh, 0, 1) : 0.3;
-      const a = this.theme.causticAlpha * (1 - 0.55 * depthK);
+      const a = this.theme.causticAlpha * (this.panorama ? 0.42 : 1) * (1 - 0.55 * depthK);
       const [c0, c1] = this.causticTiles;
       c0.tilePositionX = this.t * 9;
       c0.tilePositionY = this.t * 5 + Math.sin(this.t * 0.6) * 12;

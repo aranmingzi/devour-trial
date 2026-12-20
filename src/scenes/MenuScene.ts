@@ -1,467 +1,256 @@
 import Phaser from 'phaser';
-import { FONT, H, W } from '../config';
-import { Backdrop } from '../backdrop';
-import {
-  DIFFICULTIES,
-  DIFFICULTY_ORDER,
-  DifficultyId,
-  getDifficultyId,
-  setDifficulty,
-} from '../difficulty';
-import {
-  BIOME_ORDER,
-  BiomeId,
-  MAP_BUFFS,
-  STAGE_THEMES,
-  getStartBiome,
-  setStartBiome,
-} from '../stages';
+import { H, W } from '../config';
+import { DIFFICULTIES, DIFFICULTY_ORDER, getDifficulty, getDifficultyId, setDifficulty } from '../difficulty';
+import { BIOME_ORDER, MAP_BUFFS, getStartBiome, setStartBiome } from '../stages';
 import { DomOverlay } from '../overlay';
-import { MILESTONES, SPECIES_LIST, SpeciesId, meta } from '../meta';
+import { MILESTONES, SPECIES_LIST, meta } from '../meta';
 import { sfx } from '../sfx';
+import { fishPortrait, paintFish } from '../fishArt';
+import { icon } from '../icons';
+import './menu.css';
+
+const wrap = (i: number, n: number) => (i+n)%n;
+const waters = [
+  ['#ff927a','#047eca','#093470'], ['#ffa265','#b4392a','#421434'],
+  ['#a9f87a','#197f66','#0b3c44'], ['#acf7ff','#428bcc','#203a83'],
+  ['#d898ff','#663aac','#250e5a'],
+];
 
 export class MenuScene extends Phaser.Scene {
-  private bg!: Backdrop;
   private overlay!: DomOverlay;
-  private diffSummaryT!: Phaser.GameObjects.Text;
-  private biomeSummaryT!: Phaser.GameObjects.Text;
-  private speciesSummaryT!: Phaser.GameObjects.Text;
-  private walletT!: Phaser.GameObjects.Text;
-  private careerT!: Phaser.GameObjects.Text;
-  private labBtnBg!: Phaser.GameObjects.Rectangle;
-  private labBtnTxt!: Phaser.GameObjects.Text;
-  private codexBtnTxt!: Phaser.GameObjects.Text;
+  private screen!: HTMLElement;
+  private hero!: CanvasRenderingContext2D;
+  private preview = meta.getSelectedSpecies();
+  private leaving = false;
+  private clock = 0;
+  private lastPaint = 0;
+  private reduced = window.matchMedia('(prefers-reduced-motion: reduce)');
 
-  private speciesBtns: {
-    id: SpeciesId;
-    bg: Phaser.GameObjects.Rectangle;
-    spr: Phaser.GameObjects.Image;
-    nameT: Phaser.GameObjects.Text;
-    roleT: Phaser.GameObjects.Text;
-    lockT: Phaser.GameObjects.Text;
-  }[] = [];
-  private diffBtns: {
-    id: DifficultyId;
-    bg: Phaser.GameObjects.Rectangle;
-    title: Phaser.GameObjects.Text;
-    tag: Phaser.GameObjects.Text;
-  }[] = [];
-  private biomeBtns: {
-    id: BiomeId;
-    bg: Phaser.GameObjects.Rectangle;
-    title: Phaser.GameObjects.Text;
-    sub: Phaser.GameObjects.Text;
-  }[] = [];
+  constructor() { super('Menu'); }
 
-  constructor() {
-    super('Menu');
+  private find<T extends HTMLElement = HTMLElement>(selector:string) {
+    return this.screen.querySelector<T>(selector)!;
   }
 
-  create(data?: { openLab?: boolean }) {
-    this.bg = new Backdrop(this, false, STAGE_THEMES[getStartBiome()]);
+  create(data?: {openLab?: boolean}) {
+    this.leaving = false;
+    this.preview = meta.getSelectedSpecies();
     this.overlay = new DomOverlay();
-    this.events.once('shutdown', () => this.overlay.destroy());
+    const screen = this.screen = document.createElement('main');
+    screen.className = 'expedition';
+    screen.innerHTML = `
+      <div class="reef"></div>
+      <div class="sea-dust" aria-hidden="true">${Array.from({length: 34},(_,i)=>
+        `<i style="left:${(i*53)%100}%;--r:${3+i%7}px;animation-delay:-${(i*7)%19}s;animation-duration:${11+i%9}s"></i>`).join('')}</div>
+      <div class="dock">
+        <header>
+          <div class="wordmark"><h1>吞噬<span>试炼</span></h1><small>DEVOUR TRIAL</small></div>
+          <nav>
+            <span class="wallet"><i></i><span id="balance"></span></span>
+            <button id="lab">${icon('dna')}基因实验室 <kbd>L</kbd></button>
+            <button id="codex">${icon('book')}图鉴 <span id="progress"></span><kbd>C</kbd></button>
+            <button id="sound" title="切换音效 (M)"></button>
+          </nav>
+        </header>
 
-    this.speciesBtns = [];
-    this.diffBtns = [];
-    this.biomeBtns = [];
+        <section class="showcase" aria-label="选择出战物种">
+          <canvas width="1000" height="640" aria-hidden="true"></canvas>
+          <button id="prev" aria-label="上个物种 (A)">${icon('left')}</button>
+          <button id="next" aria-label="下个物种 (D)">${icon('right')}</button>
+          <div class="profile" aria-live="polite"></div>
+          <div class="school">${SPECIES_LIST.map((s,i) =>
+            `<button data-fish="${i}" style="--accent:${s.accent}"><img alt="" draggable="false" src="${fishPortrait(s.tex)}"><span>${s.name}</span><i></i></button>`
+          ).join('')}</div>
+        </section>
 
-    this.spawnBackgroundFish();
-
-    // 顶部左：生涯战绩徽章
-    const careerBg = this.add.rectangle(24, 22, 340, 38, 0x041a25, 0.84).setOrigin(0, 0).setDepth(99);
-    careerBg.setStrokeStyle(1.5, 0x8fe4ff, 0.28);
-    this.careerT = this.add.text(38, 41, '', {
-      fontFamily: FONT, fontSize: '12.5px', color: '#cdeeff', fontStyle: 'bold',
-    }).setOrigin(0, 0.5).setDepth(100);
-
-    // 顶部右：永久珍珠钱包 + 基因实验室 + 图鉴成就按钮
-    const walletBg = this.add.rectangle(872, 41, 146, 38, 0x1a1608, 0.88).setDepth(99);
-    walletBg.setStrokeStyle(1.5, 0xffd86b, 0.55);
-    this.walletT = this.add.text(872, 41, '', {
-      fontFamily: FONT, fontSize: '14px', color: '#ffe47a', fontStyle: 'bold',
-    }).setOrigin(0.5).setDepth(100);
-
-    this.labBtnBg = this.add.rectangle(1024, 41, 138, 38, 0x0b3446, 0.94).setDepth(99);
-    this.labBtnBg.setStrokeStyle(2, 0x7ef2ff, 0.65);
-    this.labBtnBg.setInteractive({ useHandCursor: true });
-    this.labBtnTxt = this.add.text(1024, 41, '🧬 基因实验室', {
-      fontFamily: FONT, fontSize: '13.5px', color: '#eafcff', fontStyle: 'bold',
-    }).setOrigin(0.5).setDepth(100);
-    this.labBtnBg.on('pointerover', () => this.labBtnBg.setFillStyle(0x134e66, 0.98));
-    this.labBtnBg.on('pointerout', () => this.refreshMetaBar());
-    this.labBtnBg.on('pointerdown', () => this.openGeneLab());
-
-    const codexBg = this.add.rectangle(1176, 41, 142, 38, 0x092838, 0.94).setDepth(99);
-    codexBg.setStrokeStyle(1.5, 0xcf9eff, 0.52);
-    codexBg.setInteractive({ useHandCursor: true });
-    this.codexBtnTxt = this.add.text(1176, 41, '', {
-      fontFamily: FONT, fontSize: '13px', color: '#e9d6ff', fontStyle: 'bold',
-    }).setOrigin(0.5).setDepth(100);
-    codexBg.on('pointerover', () => codexBg.setFillStyle(0x183c54, 0.98));
-    codexBg.on('pointerout', () => codexBg.setFillStyle(0x092838, 0.94));
-    codexBg.on('pointerdown', () => this.openCodex());
-
-    // 主标题（紧凑大气，留给物种与海域选择充足呼吸感）
-    const title = this.add.text(W / 2, 92, '吞噬试炼', {
-      fontFamily: FONT,
-      fontSize: '68px',
-      color: '#ffe3b0',
-      fontStyle: 'bold',
-    }).setOrigin(0.5).setDepth(100);
-    title.setStroke('#3a1c0e', 12);
-    title.setShadow(0, 8, 'rgba(0,0,0,0.55)', 16, true, true);
-
-    this.add.text(W / 2, 146, '打缩水 → 冲刺处决吞噬 → 狂食暴走 → 进化征服五大海域', {
-      fontFamily: FONT,
-      fontSize: '15px',
-      color: '#bfe9f5',
-      fontStyle: 'bold',
-    }).setOrigin(0.5).setDepth(100).setStroke('#031520', 5);
-
-    this.tweens.add({
-      targets: title,
-      y: 85,
-      duration: 2200,
-      yoyo: true,
-      repeat: -1,
-      ease: 'Sine.easeInOut',
+        <section class="voyage" aria-label="远征设置">
+          <h2>${icon('level')}远征难度 <small><kbd>1</kbd><kbd>2</kbd><kbd>3</kbd></small></h2>
+          <div class="levels">${DIFFICULTY_ORDER.map((id,i)=>
+            `<button data-level="${i}" title="${DIFFICULTIES[id].summary}"><span class="diamonds">${'<i></i>'.repeat(i+1)}</span>${DIFFICULTIES[id].name}</button>`
+          ).join('')}</div>
+          <div class="rates" aria-live="polite"></div>
+          <h2>${icon('wave')}起始海域 <small><kbd>Q</kbd><kbd>E</kbd></small></h2>
+          <div class="seas">${BIOME_ORDER.map((id,i)=>
+            `<button data-sea="${i}" style="--tone:${waters[i][0]};--light:${waters[i][1]};--deep:${waters[i][2]}">
+              ${icon(id)}<span>${MAP_BUFFS[id].shortName}</span></button>`
+          ).join('')}</div>
+          <div class="forecast" aria-live="polite"></div>
+          <button id="dive"></button>
+        </section>
+        <footer>
+          <div><kbd>WASD</kbd> 游动</div><div>${icon('target')} 鼠标瞄准</div>
+          <div>${icon('mouse')} 左键发射水泡</div><div><kbd>空格</kbd> / 右键冲刺</div>
+          <div><kbd>Esc</kbd> 暂停</div>
+          <div id="career"></div>
+        </footer>
+      </div>`;
+    document.body.appendChild(screen);
+    this.hero = this.find<HTMLCanvasElement>('.showcase > canvas').getContext('2d')!;
+    const dock = this.find('.dock');
+    const resize = () => { dock.style.zoom = String(Math.min(innerWidth/W,innerHeight/H)); };
+    resize();
+    window.addEventListener('resize', resize);
+    window.addEventListener('keydown', this.onKey);
+    this.events.once('shutdown', () => {
+      window.removeEventListener('resize', resize);
+      window.removeEventListener('keydown', this.onKey);
+      this.overlay.destroy();
+      screen.remove();
     });
-
-    // ① 4 大可玩初始物种选择卡片（带真实鱼类贴图预览！）
-    SPECIES_LIST.forEach((sp, idx) => {
-      const bx = W / 2 + (idx - 1.5) * 238;
-      const by = 224;
-      const bgRect = this.add.rectangle(bx, by, 224, 92, 0x05202e, 0.92).setDepth(99);
-      bgRect.setStrokeStyle(2, sp.tint, 0.48);
-      bgRect.setInteractive({ useHandCursor: true });
-
-      const spr = this.add.image(bx - 64, by - 2, sp.tex).setDepth(100).setScale(0.182);
-      const nameT = this.add.text(bx - 20, by - 22, sp.name, {
-        fontFamily: FONT, fontSize: '16px', color: sp.accent, fontStyle: 'bold',
-      }).setOrigin(0, 0.5).setDepth(101);
-      const roleT = this.add.text(bx - 20, by + 1, sp.role, {
-        fontFamily: FONT, fontSize: '12px', color: '#d8f4ff',
-      }).setOrigin(0, 0.5).setDepth(101);
-      const lockT = this.add.text(bx - 20, by + 24, '', {
-        fontFamily: FONT, fontSize: '11px', color: '#ffe066', fontStyle: 'bold',
-      }).setOrigin(0, 0.5).setDepth(101);
-
-      bgRect.on('pointerdown', () => {
-        if (this.overlay.isOpen) return;
-        sfx.init();
-        if (meta.isSpeciesUnlocked(sp.id)) {
-          sfx.uiClick();
-          meta.selectSpecies(sp.id);
-          this.refreshSpeciesUI();
-        } else {
-          this.openGeneLab();
-        }
-      });
-      bgRect.on('pointerover', () => {
-        if (meta.state.selectedSpecies !== sp.id) bgRect.setFillStyle(0x0d364b, 0.96);
-      });
-      bgRect.on('pointerout', () => this.refreshSpeciesUI());
-
-      this.speciesBtns.push({ id: sp.id, bg: bgRect, spr, nameT, roleT, lockT });
+    screen.addEventListener('click', e => {
+      const btn = (e.target as Element).closest('button');
+      if (!btn || this.overlay.isOpen || this.leaving) return;
+      if (e.detail) btn.blur();
+      const { fish, level, sea } = btn.dataset;
+      if (fish != null) this.select(+fish);
+      else if (level != null) this.configure(+level);
+      else if (sea != null) this.configure(undefined,+sea);
+      else if (btn.id === 'prev' || btn.id === 'next') this.step(btn.id === 'prev' ? -1 : 1);
+      else if (btn.id === 'sound') this.mute();
+      else if (btn.id === 'lab' || btn.id === 'codex') this.open(btn.id);
+      else if (btn.id === 'dive') this.launch();
     });
-
-    this.speciesSummaryT = this.add.text(W / 2, 286, '', {
-      fontFamily: FONT, fontSize: '13px', color: '#fff3cf', fontStyle: 'bold',
-    }).setOrigin(0.5).setDepth(100).setStroke('#02131d', 5);
-
-    // ② 3 档难度选择
-    DIFFICULTY_ORDER.forEach((id, idx) => {
-      const cfg = DIFFICULTIES[id];
-      const bx = W / 2 + (idx - 1) * 214;
-      const by = 336;
-      const bgRect = this.add.rectangle(bx, by, 198, 40, 0x072636, 0.92).setDepth(100);
-      bgRect.setStrokeStyle(2, cfg.tint, 0.45);
-      bgRect.setInteractive({ useHandCursor: true });
-
-      const t = this.add.text(bx, by - 7, cfg.name, {
-        fontFamily: FONT, fontSize: '16.5px', color: cfg.color, fontStyle: 'bold',
-      }).setOrigin(0.5).setDepth(101);
-      const tag = this.add.text(bx, by + 10, cfg.tag, {
-        fontFamily: FONT, fontSize: '11px', color: '#cdeeff',
-      }).setOrigin(0.5).setDepth(101).setAlpha(0.84);
-
-      bgRect.on('pointerdown', () => {
-        if (this.overlay.isOpen) return;
-        sfx.init();
-        sfx.uiClick();
-        setDifficulty(id);
-        this.refreshDifficultyUI();
-      });
-      bgRect.on('pointerover', () => {
-        if (getDifficultyId() !== id) bgRect.setFillStyle(0x0d384d, 0.95);
-      });
-      bgRect.on('pointerout', () => this.refreshDifficultyUI());
-
-      this.diffBtns.push({ id, bg: bgRect, title: t, tag });
-    });
-
-    this.diffSummaryT = this.add.text(W / 2, 370, '', {
-      fontFamily: FONT, fontSize: '12.5px', color: '#d7f4ff', fontStyle: 'bold',
-    }).setOrigin(0.5).setDepth(100).setAlpha(0.96).setStroke('#02131d', 5);
-
-    // ③ 5 大起始海域选择
-    BIOME_ORDER.forEach((id, idx) => {
-      const mb = MAP_BUFFS[id];
-      const bx = W / 2 + (idx - 2) * 144;
-      const by = 418;
-      const bgRect = this.add.rectangle(bx, by, 134, 44, 0x06202e, 0.92).setDepth(100);
-      bgRect.setStrokeStyle(2, mb.tint, 0.45);
-      bgRect.setInteractive({ useHandCursor: true });
-
-      const t = this.add.text(bx, by - 8, mb.shortName, {
-        fontFamily: FONT, fontSize: '14.5px', color: mb.accent, fontStyle: 'bold',
-      }).setOrigin(0.5).setDepth(101);
-      const sub = this.add.text(bx, by + 11, mb.buffName, {
-        fontFamily: FONT, fontSize: '11px', color: '#e2f7ff',
-      }).setOrigin(0.5).setDepth(101).setAlpha(0.85);
-
-      bgRect.on('pointerdown', () => {
-        if (this.overlay.isOpen) return;
-        sfx.init();
-        sfx.uiClick();
-        setStartBiome(id);
-        this.refreshBiomeUI();
-      });
-      bgRect.on('pointerover', () => {
-        if (getStartBiome() !== id) bgRect.setFillStyle(0x0d384d, 0.96);
-      });
-      bgRect.on('pointerout', () => this.refreshBiomeUI());
-
-      this.biomeBtns.push({ id, bg: bgRect, title: t, sub });
-    });
-
-    this.biomeSummaryT = this.add.text(W / 2, 462, '', {
-      fontFamily: FONT, fontSize: '12.5px', color: '#eafcff', fontStyle: 'bold',
-    }).setOrigin(0.5).setDepth(100).setAlpha(0.98).setStroke('#02131d', 5);
-
-    // ④ 主出征按钮
-    const btn = this.add.container(W / 2, 534).setDepth(100);
-    const bg = this.add.rectangle(0, 0, 274, 58, 0x1b8fb8, 1);
-    bg.setStrokeStyle(3, 0xbdf3ff, 0.88);
-    bg.setInteractive({ useHandCursor: true });
-    const label = this.add.text(0, 0, '开始深潜远征', {
-      fontFamily: FONT, fontSize: '26px', color: '#f2fdff', fontStyle: 'bold',
-    }).setOrigin(0.5);
-    btn.add([bg, label]);
-    bg.on('pointerover', () => { bg.setFillStyle(0x27aada, 1); label.setScale(1.04); });
-    bg.on('pointerout', () => { bg.setFillStyle(0x1b8fb8, 1); label.setScale(1); });
-    bg.on('pointerdown', () => {
-      if (!this.overlay.isOpen) this.startGame();
-    });
-
-    this.tweens.add({ targets: btn, scale: 1.03, duration: 1200, yoyo: true, repeat: -1, ease: 'Sine.easeInOut' });
-
-    this.add.text(W / 2, 602, 'WASD 游动 · 鼠标瞄准 · 左键水泡 · 空格/右键冲刺 · 连续吞噬触发【狂食暴走】', {
-      fontFamily: FONT, fontSize: '14px', color: '#e6f7ff',
-    }).setOrigin(0.5).setDepth(100).setAlpha(0.94).setStroke('#02131d', 6);
-
-    const hintPill = this.add.graphics().setDepth(99);
-    hintPill.fillStyle(0x03141d, 0.78);
-    hintPill.fillRoundedRect(W / 2 - 360, 660, 720, 32, 16);
-    hintPill.lineStyle(1, 0x8fe4ff, 0.24);
-    hintPill.strokeRoundedRect(W / 2 - 360, 660, 720, 32, 16);
-
-    this.add.text(W / 2, 676, '1/2/3 切难度 · Q/E 切起始海域 · L 基因实验室 · C 图鉴成就 · Enter 开始 · M 静音', {
-      fontFamily: FONT, fontSize: '13px', color: '#f2fbff', fontStyle: 'bold',
-    }).setOrigin(0.5).setDepth(100).setAlpha(0.98).setStroke('#02131d', 4);
-
-    this.refreshMetaBar();
-    this.refreshSpeciesUI();
-    this.refreshDifficultyUI();
-    this.refreshBiomeUI();
-
-    this.input.keyboard!.on('keydown-ENTER', () => { if (!this.overlay.isOpen) this.startGame(); });
-    this.input.keyboard!.on('keydown-M', () => sfx.setEnabled(!sfx.enabled));
-    this.input.keyboard!.on('keydown-L', () => { if (!this.overlay.isOpen) this.openGeneLab(); });
-    this.input.keyboard!.on('keydown-C', () => { if (!this.overlay.isOpen) this.openCodex(); });
-    this.input.keyboard!.on('keydown-ONE', () => { if (this.overlay.isOpen) return; setDifficulty('normal'); sfx.uiClick(); this.refreshDifficultyUI(); });
-    this.input.keyboard!.on('keydown-TWO', () => { if (this.overlay.isOpen) return; setDifficulty('trial'); sfx.uiClick(); this.refreshDifficultyUI(); });
-    this.input.keyboard!.on('keydown-THREE', () => { if (this.overlay.isOpen) return; setDifficulty('abyss'); sfx.uiClick(); this.refreshDifficultyUI(); });
-    this.input.keyboard!.on('keydown-LEFT', () => { if (!this.overlay.isOpen) this.stepDifficulty(-1); });
-    this.input.keyboard!.on('keydown-RIGHT', () => { if (!this.overlay.isOpen) this.stepDifficulty(1); });
-    this.input.keyboard!.on('keydown-Q', () => { if (!this.overlay.isOpen) this.stepBiome(-1); });
-    this.input.keyboard!.on('keydown-E', () => { if (!this.overlay.isOpen) this.stepBiome(1); });
-    this.input.keyboard!.on('keydown-UP', () => { if (!this.overlay.isOpen) this.stepBiome(-1); });
-    this.input.keyboard!.on('keydown-DOWN', () => { if (!this.overlay.isOpen) this.stepBiome(1); });
-
+    this.sync();
     if (data?.openLab) {
-      this.time.delayedCall(60, () => this.openGeneLab());
+      data.openLab = false;
+      this.open('lab');
     }
   }
 
-  private openGeneLab() {
-    sfx.init();
-    sfx.uiClick();
-    this.overlay.showGeneLabModal({
-      onChanged: () => {
-        this.refreshMetaBar();
-        this.refreshSpeciesUI();
-      },
-      onClose: () => {
-        this.refreshMetaBar();
-        this.refreshSpeciesUI();
-      },
-    });
+  private onKey = (e: KeyboardEvent) => {
+    if (this.leaving || this.overlay.isOpen || e.repeat || e.altKey || e.metaKey || e.ctrlKey) return;
+    const d = DIFFICULTY_ORDER.indexOf(getDifficultyId());
+    const b = BIOME_ORDER.indexOf(getStartBiome());
+    switch(e.key.toLowerCase()) {
+      case 'enter':
+        if (e.target instanceof HTMLButtonElement) return;
+        this.launch(); break;
+      case 'escape': this.select(SPECIES_LIST.indexOf(meta.getSelectedSpecies())); break;
+      case 'l': this.open('lab'); break;
+      case 'c': this.open('codex'); break;
+      case 'm': this.mute(); break;
+      case 'a': this.step(-1); break;
+      case 'd': this.step(1); break;
+      case '1': case '2': case '3': this.configure(+e.key-1); break;
+      case 'arrowleft': this.configure(d-1); break;
+      case 'arrowright': this.configure(d+1); break;
+      case 'q': case 'arrowup': this.configure(undefined,b-1); break;
+      case 'e': case 'arrowdown': this.configure(undefined,b+1); break;
+      default: return;
+    }
+    e.preventDefault();
+  };
+
+  private feedback() { sfx.init(); sfx.uiClick(); }
+
+  private mute() {
+    sfx.setEnabled(!sfx.enabled);
+    this.feedback();
+    this.sync();
   }
 
-  private openCodex() {
-    sfx.init();
-    sfx.uiClick();
-    this.overlay.showCodexModal({
-      onClose: () => this.refreshMetaBar(),
-    });
+  private open(id:'lab'|'codex') {
+    this.feedback();
+    const focus = document.activeElement;
+    this.screen.inert = true;
+    const onClose = () => {
+      this.screen.inert = false;
+      this.preview = meta.getSelectedSpecies();
+      this.sync();
+      if (focus instanceof HTMLButtonElement) focus.focus();
+    };
+    if (id === 'lab') this.overlay.showGeneLabModal({onClose});
+    else this.overlay.showCodexModal({onClose});
   }
 
-  private refreshMetaBar() {
+  private step(delta: number) { this.select(SPECIES_LIST.indexOf(this.preview)+delta); }
+
+  private select(idx: number) {
+    this.feedback();
+    this.preview = SPECIES_LIST[wrap(idx,SPECIES_LIST.length)];
+    if (meta.isSpeciesUnlocked(this.preview.id)) meta.selectSpecies(this.preview.id);
+    this.sync();
+  }
+
+  private configure(level?:number, biome?:number) {
+    this.feedback();
+    if (level != null) setDifficulty(DIFFICULTY_ORDER[wrap(level,DIFFICULTY_ORDER.length)]);
+    if (biome != null) setStartBiome(BIOME_ORDER[wrap(biome,BIOME_ORDER.length)]);
+    this.sync();
+  }
+
+  private sync() {
     const st = meta.state;
-    this.walletT.setText(`◉ 珍珠 ${st.pearls}`);
-    if (st.stats.runs > 0) {
-      this.careerT.setText(`最深第 ${st.stats.bestStage} 关 · 最高分 ${st.stats.bestScore.toLocaleString('en-US')} · 制霸 ${st.stats.victories} 次`);
-    } else {
-      this.careerT.setText('远征目标：征服 5 大深海海域 · 解锁全部物种');
-    }
-    const canBuy = meta.canAffordAnything();
-    this.labBtnBg.setFillStyle(canBuy ? 0x11493f : 0x0b3446, 0.95);
-    this.labBtnBg.setStrokeStyle(2, canBuy ? 0x9dffb0 : 0x7ef2ff, canBuy ? 0.95 : 0.65);
-    this.labBtnTxt.setText(canBuy ? '🧬 基因强化 ✦' : '🧬 基因实验室').setColor(canBuy ? '#b8ffd0' : '#eafcff');
-    this.codexBtnTxt.setText(`📖 图鉴 ${st.milestones.length}/${MILESTONES.length}`);
-  }
+    this.find('#balance').textContent = st.pearls.toLocaleString();
+    this.find('.wallet').title = '永久珍珠，可在基因实验室消费';
+    this.find('#progress').textContent = `${st.milestones.length}/${MILESTONES.length}`;
+    this.find('#lab').classList.toggle('available',meta.canAffordAnything());
+    this.find('#sound').innerHTML = icon(sfx.enabled ? 'sound' : 'mute');
+    this.find('#sound').setAttribute('aria-label', sfx.enabled ? '关闭音效' : '开启音效');
+    const stats = st.stats;
+    this.find('#career').innerHTML = icon('trophy') + (stats.runs
+      ? `最深 ${stats.bestStage} 关　最高分 ${stats.bestScore.toLocaleString()}　制霸 ${stats.victories} 次`
+      : '吞噬成长，征服五大海域');
 
-  private refreshSpeciesUI() {
-    const curId = meta.state.selectedSpecies;
-    const activeSp = meta.getSelectedSpecies();
-    for (const b of this.speciesBtns) {
-      const sp = SPECIES_LIST.find((x) => x.id === b.id)!;
-      const unlocked = meta.isSpeciesUnlocked(b.id);
-      const selected = b.id === curId;
-      b.bg.setFillStyle(selected ? 0x124b64 : unlocked ? 0x05202e : 0x071520, selected ? 0.98 : 0.9);
-      b.bg.setStrokeStyle(selected ? 3 : 1.5, selected ? 0x9dffb0 : sp.tint, selected ? 0.98 : unlocked ? 0.5 : 0.25);
-      b.spr.setAlpha(unlocked ? 1 : 0.56).setTint(unlocked ? 0xffffff : 0x7ca2b8);
-      b.nameT.setAlpha(unlocked ? 1 : 0.65);
-      b.roleT.setAlpha(unlocked ? 0.9 : 0.55);
-      if (selected) {
-        b.lockT.setText('✓ 当前出战').setColor('#9dffb0');
-      } else if (unlocked) {
-        b.lockT.setText('点击切换').setColor('#7ef2ff');
-      } else {
-        b.lockT.setText(`🔒 ${sp.unlockCost}◉ 或成就解锁`).setColor('#ffe066');
-      }
-    }
-    this.speciesSummaryT
-      .setText(`【${activeSp.name} · ${activeSp.traitTitle}】 ${activeSp.traitDesc}`)
-      .setColor(activeSp.accent);
-  }
-
-  private stepDifficulty(delta: number) {
-    const idx = DIFFICULTY_ORDER.indexOf(getDifficultyId());
-    const next = DIFFICULTY_ORDER[(idx + delta + DIFFICULTY_ORDER.length) % DIFFICULTY_ORDER.length];
-    setDifficulty(next);
-    sfx.uiClick();
-    this.refreshDifficultyUI();
-  }
-
-  private stepBiome(delta: number) {
-    const idx = BIOME_ORDER.indexOf(getStartBiome());
-    const next = BIOME_ORDER[(idx + delta + BIOME_ORDER.length) % BIOME_ORDER.length];
-    setStartBiome(next);
-    sfx.uiClick();
-    this.refreshBiomeUI();
-  }
-
-  private refreshDifficultyUI() {
-    const cur = getDifficultyId();
-    const activeCfg = DIFFICULTIES[cur];
-    for (const b of this.diffBtns) {
-      const cfg = DIFFICULTIES[b.id];
-      const selected = b.id === cur;
-      b.bg.setFillStyle(selected ? 0x114963 : 0x06202e, selected ? 0.98 : 0.92);
-      b.bg.setStrokeStyle(selected ? 3 : 1.5, cfg.tint, selected ? 0.96 : 0.45);
-      b.title.setScale(selected ? 1.05 : 0.97).setAlpha(selected ? 1 : 0.88);
-      b.tag.setColor('#e2f7ff').setAlpha(selected ? 0.98 : 0.85);
-    }
-    this.diffSummaryT.setText(`${activeCfg.name}难度：${activeCfg.summary}`).setColor(activeCfg.color);
-  }
-
-  private refreshBiomeUI() {
-    const cur = getStartBiome();
-    const active = MAP_BUFFS[cur];
-    for (const b of this.biomeBtns) {
-      const mb = MAP_BUFFS[b.id];
-      const selected = b.id === cur;
-      b.bg.setFillStyle(selected ? 0x134c66 : 0x051c29, selected ? 0.98 : 0.9);
-      b.bg.setStrokeStyle(selected ? 3 : 1.5, mb.tint, selected ? 0.98 : 0.42);
-      b.title.setScale(selected ? 1.05 : 0.96).setAlpha(selected ? 1 : 0.86);
-      b.sub.setAlpha(selected ? 1 : 0.78);
-    }
-    this.biomeSummaryT
-      .setText(`起始海域【${active.shortName} · ${active.buffName}】 ${active.positiveDesc}  |  ${active.hazardDesc}`)
-      .setColor(active.accent);
-    this.bg.setTheme(STAGE_THEMES[cur]);
-  }
-
-  update(_time: number, delta: number) {
-    this.bg.update(Math.min(delta, 50) / 1000);
-  }
-
-  private startGame() {
-    if (this.scene.isActive('Game')) return;
-    sfx.init();
-    sfx.uiClick();
-    this.cameras.main.fadeOut(220, 3, 20, 28);
-    this.time.delayedCall(220, () => this.scene.start('Game'));
-  }
-
-  private spawnBackgroundFish() {
-    const kinds = ['fish-koi', 'fish-eel', 'fish-puffer', 'fish-jelly', 'fish-squid'];
-    const initXs = [210, 1060, 440, 880, 150];
-    kinds.forEach((key, i) => {
-      const dir = i % 2 === 0 ? 1 : -1;
-      const y = 104 + i * 102 + (i % 2) * 16;
-      const startX = initXs[i];
-      const endX = dir === 1 ? W + 220 : -220;
-      const resetX = dir === 1 ? -220 : W + 220;
-      const fullSpan = Math.abs(endX - resetX);
-      const dur = 14000 + i * 2400;
-      const img = this.add.image(startX, y, key).setDepth(8);
-      img.setAlpha(0.38);
-      img.setScale(0.36 + (i % 3) * 0.08);
-      if (dir === -1) img.setFlipX(true);
-
-      const startLoop = () => {
-        img.x = resetX;
-        img.y = 104 + Math.random() * 440;
-        this.tweens.add({
-          targets: img,
-          x: endX,
-          duration: dur,
-          repeat: -1,
-          ease: 'Linear',
-          onRepeat: () => { img.y = 104 + Math.random() * 440; },
-        });
-      };
-
-      this.tweens.add({
-        targets: img,
-        x: endX,
-        duration: Math.max(1200, dur * (Math.abs(endX - startX) / fullSpan)),
-        ease: 'Linear',
-        onComplete: startLoop,
-      });
-
-      this.tweens.add({
-        targets: img,
-        scaleY: img.scaleY * 0.92,
-        duration: 900 + i * 120,
-        yoyo: true,
-        repeat: -1,
-        ease: 'Sine.easeInOut',
-      });
+    const sp = this.preview;
+    const locked = !meta.isSpeciesUnlocked(sp.id);
+    this.screen.style.setProperty('--fish',sp.accent);
+    this.find('.profile').innerHTML = `
+      <h2>${sp.name}<span>${sp.role}</span></h2>
+      <div><b>${sp.traitTitle}</b>　${sp.traitDesc}</div>
+      ${locked ? `<small>${icon('lock')} ${sp.unlockHint}</small>` : ''}`;
+    SPECIES_LIST.forEach((s,i) => {
+      const btn = this.find(`[data-fish="${i}"]`);
+      const available = meta.isSpeciesUnlocked(s.id);
+      btn.setAttribute('aria-pressed',String(sp.id === s.id));
+      btn.setAttribute('aria-label',s.name + (available ? '，可出战' : '，预览，'+s.unlockHint));
+      btn.classList.toggle('locked',!available);
+      btn.querySelector('i')!.innerHTML = !available ? icon('lock') : st.selectedSpecies === s.id ? icon('tick') : '';
     });
+    const cfg = getDifficulty();
+    const biome = getStartBiome();
+    const mb = MAP_BUFFS[biome];
+    this.screen.dataset.biome = biome;
+    this.screen.style.setProperty('--sea',mb.accent);
+    this.screen.querySelectorAll<HTMLElement>('[data-level]').forEach((btn,i) =>
+      btn.setAttribute('aria-pressed', String(cfg.id === DIFFICULTY_ORDER[i])));
+    this.screen.querySelectorAll<HTMLElement>('[data-sea]').forEach((btn,i) =>
+      btn.setAttribute('aria-pressed',String(biome === BIOME_ORDER[i])));
+    this.find('.rates').innerHTML = `<span>承受伤害 <b>${cfg.enemyDmgMul.toFixed(2)}×</b></span>
+      <span>精英概率 <b>${Math.round(cfg.eliteChance*100)}%</b></span>
+      <span>得分倍率 <b>${cfg.scoreMul.toFixed(2)}×</b></span>`;
+    this.find('.forecast').innerHTML = `<strong>${mb.buffName}</strong>
+      <div>${icon('plus')}${mb.positiveDesc}</div>
+      <div>${icon('warning')}${mb.hazardDesc}</div>`;
+    this.find('#dive').innerHTML = `${locked ? icon('lock')+'前往基因实验室' : '开始远征'+icon('arrow')}<kbd>Enter</kbd>`;
+    this.paint();
+  }
+
+  private paint() {
+    const t = this.reduced.matches ? 0 : this.clock;
+    const c = this.hero;
+    c.clearRect(0,0,c.canvas.width,c.canvas.height);
+    c.save();
+    c.translate(this.preview.id === 'volt_sword' ? 500 : 568,330+14*Math.sin(t*1.7));
+    c.rotate(-.095 + .03*Math.cos(t*1.7));
+    c.scale(2.72,2.72);
+    paintFish(c,this.preview.tex,t*3.7,Math.max(0,1-Math.abs((t%4.8)-3)*11));
+    c.restore();
+    this.lastPaint = this.clock;
+  }
+
+  update(_time:number, delta:number) {
+    if (this.reduced.matches || this.overlay.isOpen) return;
+    this.clock += Math.min(delta,50)/1000;
+    if (this.clock-this.lastPaint >= 1/32) this.paint();
+  }
+
+  private launch() {
+    if (!meta.isSpeciesUnlocked(this.preview.id)) { this.open('lab'); return; }
+    this.leaving = true;
+    this.screen.inert = true;
+    this.feedback();
+    this.screen.classList.add('leaving');
+    this.time.delayedCall(this.reduced.matches ? 0 : 180, () => this.scene.start('Game'));
   }
 }

@@ -42,7 +42,7 @@ export const SPECIES_LIST: readonly SpeciesDef[] = [
     unlockCost: 0,
     unlockHint: '初始解锁',
     traitTitle: '适应变色',
-    traitDesc: '均衡灵活，每次切换元素后获 2.5s 攻速 +18% 与移速 +10%，适配全部流派。',
+    traitDesc: '切换元素后，攻速 +18%，移速 +10%，持续 2.5 秒。',
     applyBaseStats: () => {},
     elemShiftHasteSec: 2.5,
   },

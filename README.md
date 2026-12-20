@@ -8,6 +8,23 @@
 
 ---
 
+## v1.2.0 海洋生物与交互更新
+
+[下载 Windows x64 安装包](https://github.com/aranmingzi/devour-trial/releases/download/v1.2.0/DevourTrial-Setup-1.2.0-win-x64.exe) · [查看更新记录](https://github.com/aranmingzi/devour-trial/releases/tag/v1.2.0)
+
+![远征前的物种、难度和海域选择](docs/menu.png)
+
+[查看全部鱼类造型](docs/species.png) · [战斗画面](docs/play.png) · [深海霸主](docs/boss.png)
+
+
+本地构建后可双击 `release/win-unpacked/DevourTrial.exe` 启动。移动游戏时请复制整个 `win-unpacked` 文件夹。游戏保留单实例机制，切换版本前请先关闭已打开的游戏窗口。新版沿用已有的本地进度格式。
+
+- 主菜单中用 `A` / `D` 或两侧箭头预览物种。选中可用物种会切换出战角色，预览未解锁物种时可按 `Esc` 回到出战角色。
+- 战斗中金色箭头指向玩家，绿色圆圈标出可冲刺吞噬的目标。体长条上的分隔线标出四次进化。冲刺冷却显示剩余秒数。
+- 切出游戏窗口会暂停战斗。可点击右上角暂停键或按 `Esc`，查看当前构筑或调整音效。放弃本局并返回港湾需再次确认，不结算本局奖励。
+
+在项目目录运行 `npm run pack:dir` 可重建 Windows 文件夹版。运行 `npx tsc --noEmit` 检查类型，运行 `npx electron scripts/check-screen.cjs --packaged` 通过独立临时会话测试包内页面。测试截图会写入 `screenshots/`，其中 `11-species.png` 展示实际战斗贴图。
+
 ## 跑起来
 
 ```bash
@@ -15,14 +32,14 @@ npm install          # 依赖已装可直接跳过
 npm run dev          # 开发模式，默认 http://127.0.0.1:5178
 npm run build        # 产出 dist/（纯静态，可直接部署）
 npm run preview      # 本地预览 dist/
-npm run dist:win     # 打包 Windows 中文安装程序 release/吞噬试炼-Setup-1.1.0.exe
+npm run dist:win     # 打包 Windows 中文安装程序 release/DevourTrial-Setup-1.2.0-win-x64.exe
 npm run icon         # 重新生成多尺寸应用图标 build/icon.png & build/icon.ico
 ```
 
-- **Windows 桌面安装包（推荐，离线即玩）**：前往 [GitHub Releases](https://github.com/aranmingzi/devour-trial/releases) 下载 `DevourTrial-Setup-1.1.0-win-x64.exe`（或本地运行 `npm run dist:win` 打包），双击按中文安装向导安装（支持自定义目录、自动创建桌面与开始菜单快捷方式、自带完整卸载程序，无需浏览器或 Node 环境）；窗口内按 `F11` 或 `Alt+Enter` 切换全屏。
+- **全屏模式**　桌面版按 `F11` 或 `Alt+Enter` 切换全屏。
 - **网页开发模式**：Windows 也可直接双击根目录 [启动游戏.bat](启动游戏.bat)。
 
-技术栈：Vite 5 + TypeScript + Phaser 3（双摄像机世界/HUD 分离）+ HTML/CSS DOM Overlay，全部美术与音效**程序化预烘焙生成**（零外部素材、每帧 0 次 `Graphics.clear()`、全对象池）。
+项目使用 Vite 5、TypeScript、Phaser 3 和 HTML/CSS。鱼体由 [fishArt.ts](src/fishArt.ts) 和 [art.ts](src/art.ts) 绘制，每个造型在启动时生成 12 帧游动动画。菜单和战斗共用[海底插画](src/art/reef.png)，[素材说明](src/art/README.md)记录了生成方式。音效由 WebAudio 合成。
 
 ---
 

@@ -1,0 +1,321 @@
+/* Menu uses the same logical viewport as the Phaser scene. Browser zoom keeps type sharp. */
+.expedition {
+  --gold: #ffdc80;
+  --aqua: #70f9ed;
+  position: fixed;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  color: #f5fcff;
+  user-select: none;
+  isolation: isolate;
+  transition: opacity .18s ease-in;
+}
+.expedition.leaving { opacity: 0 }
+.reef, .sea-dust, .expedition::before {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  z-index: -1;
+}
+.reef {
+  background: #063b74 url('../art/reef.png') center/cover no-repeat;
+  transition: filter .6s;
+}
+[data-biome=thermal] .reef { filter: hue-rotate(155deg) saturate(.93) brightness(.72) }
+[data-biome=kelp] .reef { filter: hue-rotate(-58deg) saturate(.82) brightness(.82) }
+[data-biome=glacial] .reef { filter: saturate(.52) brightness(1.18) }
+[data-biome=abyss] .reef { filter: hue-rotate(50deg) brightness(.67) }
+.sea-dust { overflow:hidden }
+.sea-dust i {
+  position:absolute;
+  bottom: -20px;
+  width: var(--r);
+  aspect-ratio: 1;
+  background: radial-gradient(circle at 28% 24%,#fff, #9bf8ff4a 23%,transparent 45%,#6fdbff70 80%);
+  box-shadow: inset 0 0 1px 1px #9efbff85, 0 0 8px #88ffff70;
+  border-radius:50%;
+  animation: drift linear infinite;
+}
+@keyframes drift {
+  0% { transform:translate(0,0); opacity:0 }
+  25% { transform: translate(23px,-30vh); opacity:.7 }
+  65% { transform: translate(-9px,-72vh); opacity:.9 }
+  100% { transform: translate(18px,-110vh); opacity:0 }
+}
+.expedition::before {
+  content: '';
+  z-index:0;
+  background: linear-gradient(90deg,#02163233,transparent 35%,#04133344 70%,#020e28a3),
+    linear-gradient(#01102440, transparent 30%,transparent 43%,#000e2aa1 60%,#001127bb 75%,#010e20ee),
+    radial-gradient(ellipse at 23% 40%, transparent 12%, #010d2a30 68%);
+}
+.dock { position:relative; width:1280px; height:720px }
+.dock button, .dock kbd, .dock h2, .dock nav, .dock footer, .dock footer div, .dock small {
+  display:flex;
+  align-items:center;
+  justify-content:center;
+}
+.dock button {
+  color:inherit;
+  font:inherit;
+  font-weight:700;
+  cursor:pointer;
+  padding:0;
+  gap:9px;
+  border-radius:12px;
+  border:1px solid #abddff52;
+  background:linear-gradient(#1a4866af,#081e3ce8);
+  box-shadow:inset 0 1px #e4ffff14, 0 3px 6px #000b1f33;
+  transition:background-color .16s, border-color .16s, filter .16s, box-shadow .16s;
+}
+.dock button:hover { border-color:#c3eeff; background-color:#329cd1; filter:brightness(1.2) }
+.dock button:active { filter:brightness(.89) }
+.dock button:focus-visible, .ov-panel button:focus-visible {
+  outline:3px solid #fff9c2;
+  outline-offset:3px;
+}
+.dock kbd {
+  display:inline-flex;
+  font:700 12px/1 'Segoe UI',sans-serif;
+  letter-spacing:.3px;
+  min-width:22px;
+  height:22px;
+  padding:0 5px;
+  color:#c3e3f6;
+  border:1px solid #a9dbff59;
+  border-bottom-width:2px;
+  border-radius:5px;
+  background:#9ee6ff0e;
+}
+.wordmark { position:absolute; top:26px; left:59px; transform:skew(-10deg) rotate(-3deg); text-align:center }
+.wordmark h1 {
+  margin:0;
+  font-size:61px;
+  line-height:1.2;
+  font-weight:1000;
+  letter-spacing:3px;
+  color:#fffcef;
+  -webkit-text-stroke:2px;
+  text-shadow:0 4px #33abbf,0 7px #062756,1px 9px 18px #001132;
+}
+.wordmark span { color:#ffe090; text-shadow:0 4px #de752e,0 7px #462438,1px 9px 18px #001132 }
+.wordmark small {
+  margin-top:9px;
+  gap:10px;
+  font:900 13px 'Segoe UI',sans-serif;
+  letter-spacing:5px;
+  text-shadow:0 2px 4px #041734;
+}
+.wordmark small::before,.wordmark small::after {
+  content:'';
+  background:linear-gradient(90deg,transparent,#b6f8ff);
+  height:2px;
+  width:38px;
+}
+.wordmark small::after { transform:scaleX(-1) }
+.dock nav { position:absolute; right:55px; top:31px; gap:12px }
+.dock nav button,.wallet {
+  gap:9px;
+  height:44px;
+  padding:0 15px;
+  border-radius:13px;
+  font-size:15px;
+  background-color:#051a36dc;
+}
+.dock nav svg { color:#99eeff }
+.dock #sound { width:46px; padding:0 }
+#progress { font-size:14px; color:#bde6fa }
+.dock #lab.available { border-color:var(--gold); color:var(--gold) }
+.wallet {
+  display:flex;
+  align-items:center;
+  border:1px solid #fce3a04f;
+  font:700 19px 'Segoe UI';
+  color:var(--gold);
+}
+.wallet i {
+  width:19px;
+  height:19px;
+  border-radius:50%;
+  background:radial-gradient(circle at 32% 28%,white 12%,#fff6d3 24%,#fec7a3 48%,#c376bb 65%,#70e1ff 76%);
+  box-shadow:0 0 12px #ffc8756e;
+}
+.showcase { position:absolute; top:0; left:54px; width:570px; height:643px; text-align:center }
+.showcase > canvas {
+  position:absolute;
+  top:107px; left:35px;
+  width:500px; height:320px;
+  filter:drop-shadow(0 18px 18px #04204570) drop-shadow(0 0 18px #70f9ff63);
+}
+#prev,#next {
+  position:absolute;
+  top:248px;
+  height:52px;
+  width:44px;
+  border-radius:50%;
+  background:none;
+  border:0;
+  box-shadow:none;
+}
+#prev svg,#next svg { width:34px; height:34px; filter:drop-shadow(0 3px 3px #07162c) }
+#prev:hover,#next:hover { color:var(--gold) }
+#prev { left:3px }
+#next { right:3px }
+.profile {
+  position:absolute;
+  top:399px;
+  width:100%;
+  font-size:15px;
+  line-height:1.6;
+  color:#ebf9ff;
+  text-shadow:0 2px 5px #001226,0 1px 10px #001226;
+}
+.profile h2 { color:white; font-size:30px; line-height:40px; margin:0 0 8px; gap:13px; letter-spacing:2px }
+.profile h2 span {
+  color:#fff5d0;
+  background:#061630cc;
+  border:1px solid color-mix(in srgb,var(--fish) 78%,white 10%);
+  font-size:13px;
+  line-height:24px;
+  letter-spacing:1px;
+  border-radius:7px;
+  padding:0 9px;
+}
+.profile div { max-width:530px; margin:auto; text-wrap:balance }
+.profile b,.profile small { color:var(--gold) }
+.profile small { margin:3px auto; gap:6px; font-size:14px }
+.profile small svg { width:16px }
+.school { position:absolute; inset:auto 0 8px; display:flex; justify-content:center; gap:13px }
+.school button {
+  width:126px;
+  height:100px;
+  position:relative;
+  padding:0 0 10px;
+  flex-direction:column;
+  justify-content:flex-end;
+  background:radial-gradient(ellipse at 50% 30%,color-mix(in srgb,var(--accent) 27%,#08243c),transparent 82%),#05172fe8;
+  gap:0;
+  font-size:14px;
+}
+.school img { width:120px; height:66px }
+.school i:not(:empty) {
+  position:absolute;
+  right:5px;
+  top:5px;
+  width:21px; height:21px;
+  display:grid; place-items:center;
+  background:#041831df;
+  border-radius:7px;
+  color:#e0efff;
+}
+.school i svg { width:14px; height:14px; stroke-width:2.6 }
+.school .locked img { opacity:.84 }
+.school button:not(.locked) i:not(:empty) { background:var(--gold); color:#482808 }
+.school button[aria-pressed=true] {
+  border-color:var(--gold);
+  box-shadow:0 0 0 1px var(--gold),inset 0 0 22px #ffb34840,0 0 20px #ffb3482b;
+  color:var(--gold);
+}
+
+.voyage {
+  position:absolute;
+  top:106px;
+  right:55px;
+  width:548px;
+  height:529px;
+  padding:25px 29px;
+  border:1px solid #81d4fc80;
+  border-radius:24px;
+  background:linear-gradient(155deg,#093659ee,#041e39f5 52%,#04162df5);
+  box-shadow:0 20px 50px #02102773,inset 0 2px #c0eaff1c;
+}
+.voyage h2 {
+  gap:10px;
+  font-size:20px;
+  letter-spacing:1px;
+  line-height:26px;
+  margin:0 0 14px;
+}
+.voyage h2 svg { color:var(--aqua); width:23px; height:23px }
+.voyage small { margin-left:auto; gap:5px }
+.levels,.seas,.rates { display:flex; gap:10px }
+.levels button,.seas button { flex:1; position:relative; height:53px }
+.levels button[aria-pressed=true],.seas button[aria-pressed=true] {
+  border-color:var(--aqua);
+  color:white;
+  box-shadow:0 0 0 1px var(--aqua),inset 0 0 13px #67fff529,0 0 18px #56eff237;
+}
+.levels button[aria-pressed=true] { background:linear-gradient(#186476,#10445a); color:#a9fff9 }
+.diamonds { display:flex; gap:5px; transform:skew(-7deg) }
+.diamonds i { width:8px; height:8px; transform:rotate(45deg); background:#80f2bf }
+.levels button:nth-child(2) i { background:#59e1ff }
+.levels button:nth-child(3) i { background:#ff7c8f }
+.rates {
+  justify-content:space-between;
+  padding:15px 2px 22px;
+  font-size:14px;
+  color:#b4d2e7;
+  border-bottom:1px solid #87c3e634;
+  margin-bottom:21px;
+}
+.rates b { color:white; margin-left:3px; font-family:'Segoe UI' }
+.rates span:last-child b { color:var(--gold) }
+.seas button {
+  height:89px; gap:7px;
+  flex-direction:column;
+  font-size:14px;
+  background:radial-gradient(ellipse at 45% -10%,var(--light),transparent 90%),linear-gradient(var(--deep) 30%,#06142b);
+  text-shadow:0 1px 3px #031229;
+}
+.seas button svg {
+  width:36px;
+  height:36px;
+  color:var(--tone);
+  stroke-width:1.8;
+  filter:drop-shadow(0 0 9px var(--light));
+}
+.seas button[aria-pressed=true]::after {
+  content:'';
+  position:absolute;
+  bottom:-6px;
+  width:10px; height:10px;
+  background:var(--aqua);
+  transform:rotate(45deg);
+}
+.forecast { font-size:14px; color:#daeffc; margin-top:18px; line-height:26px }
+.forecast strong { color:var(--sea); font-size:16px; letter-spacing:1px }
+.forecast div { display:flex; align-items:center; gap:8px }
+.forecast svg { width:16px; height:16px; color:#80ffbc; flex-shrink:0 }
+.forecast div:last-child svg { color:#ffb76c }
+#dive {
+  position:absolute;
+  bottom:29px;
+  left:29px;
+  width:488px;
+  height:62px;
+  border:1px solid #fff1b4;
+  border-radius:14px;
+  background:linear-gradient(#ffe492,#ffbb42);
+  color:#492200;
+  letter-spacing:3px;
+  font-size:23px;
+  font-weight:900;
+  box-shadow:inset 0 2px #fffa,0 4px #b8631a,0 6px 26px #ffb63832;
+}
+#dive:hover { filter:brightness(1.1); box-shadow:0 4px #b8631a,0 6px 28px #ffb63866 }
+#dive:active { filter:brightness(.94) }
+#dive svg { width:25px; height:25px; stroke-width:2.6 }
+#dive kbd { position:absolute; right:18px; border-color:#87501188; color:#673c09; background:#fff4 }
+.dock footer {
+  position:absolute; left:55px; right:55px; bottom:0;
+  height:62px; border-top:1px solid #a0dafa38;
+  justify-content:flex-start; gap:25px; font-size:14px; color:#d1e7fa;
+}
+.dock footer div { gap:7px }
+.dock footer svg { color:#a6dafd; width:18px }
+#career { margin-left:auto; font-size:13px }
+#career svg { color:var(--gold) }
+@media (prefers-reduced-motion: reduce) {
+  .expedition,.expedition *, .ov-backdrop,.ov-backdrop * { animation:none !important; transition:none !important }
+}

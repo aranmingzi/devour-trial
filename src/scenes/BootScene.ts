@@ -6,6 +6,10 @@ export class BootScene extends Phaser.Scene {
     super('Boot');
   }
 
+  preload() {
+    this.load.image('reef-panorama', new URL('../art/reef.png', import.meta.url).href);
+  }
+
   create() {
     buildArt(this);
     this.scene.start('Menu');

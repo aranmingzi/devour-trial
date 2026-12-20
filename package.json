@@ -1,7 +1,7 @@
 {
   "name": "devour-trial",
   "private": true,
-  "version": "1.1.0",
+  "version": "1.2.0",
   "type": "module",
   "main": "electron/main.cjs",
   "license": "Apache-2.0",
@@ -75,7 +75,7 @@
         }
       ],
       "icon": "build/icon.ico",
-      "artifactName": "${productName}-Setup-${version}.${ext}",
+      "artifactName": "DevourTrial-Setup-${version}-win-x64.${ext}",
       "signExecutable": false,
       "requestedExecutionLevel": "asInvoker"
     },
